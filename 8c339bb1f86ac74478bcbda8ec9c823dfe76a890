@@ -1,0 +1,31 @@
+.github/workflows/flutter-ci.yml
+  ae1b112cb0c21430 176-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "8c339bb1f86ac74478bcbda8ec9c823dfe76a890",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 3,
+      "total_deletions": 1,
+      "accepted_lines": 3,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/dd7e0ab47e991c7c5587193d51e43489960eb05c02547206afc032ce363a0861",
+      "token_usage": {
+        "input_tokens": 537040,
+        "output_tokens": 161064,
+        "cache_read_tokens": 79538304,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
