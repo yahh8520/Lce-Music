@@ -66,6 +66,9 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name="com.ryanheise.audioservice.AudioService$NotificationActionReceiver"
+            android:exported="false" />
         <service
             android:name=".LyricsOverlayService"
             android:exported="false"

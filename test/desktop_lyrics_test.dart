@@ -1,15 +1,21 @@
+import "package:audio_service/audio_service.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:lce_music/controllers/player_controller.dart";
 import "package:lce_music/core/api_client.dart";
+import "package:lce_music/models/music_models.dart";
 import "package:lce_music/services/music_api.dart";
 import "package:lce_music/services/music_audio_handler.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late bool overlayPermissionGranted;
+  final lyricCalls = <String>[];
 
   setUp(() {
+    overlayPermissionGranted = true;
+    lyricCalls.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel("com.ryanheise.just_audio.methods"),
@@ -48,7 +54,10 @@ void main() {
         .setMockMethodCallHandler(
       const MethodChannel("kgka_music_hl/desktop_lyrics"),
       (call) async {
-        if (call.method == "checkPermission") return true;
+        lyricCalls.add(call.method);
+        if (call.method == "checkPermission") {
+          return overlayPermissionGranted;
+        }
         return null;
       },
     );
@@ -152,5 +161,99 @@ void main() {
     // 进入桌面歌词设置页开启预览
     await player.setDesktopLyricsPreviewVisible(true);
     expect(player.isDesktopLyricsUserDismissed, isFalse);
+  });
+
+  test("媒体通知展示五个展开按钮并保存桌面歌词开关", () async {
+    SharedPreferences.setMockInitialValues({});
+    final client = ApiClient();
+    final handler = MusicAudioHandler();
+    final player = PlayerController(MusicApi(client), handler);
+    addTearDown(() async {
+      player.dispose();
+      await handler.close();
+      client.close();
+    });
+    await player.settingsRestored;
+    var liked = false;
+    handler.attachNotificationControls(
+      favoriteState: (song) => song.source == SongSource.kugou ? liked : null,
+      onToggleFavorite: (song) async {
+        liked = !liked;
+        handler.refreshMediaControls();
+      },
+      isDesktopLyricsEnabled: () => player.desktopLyricsEnabled,
+      onToggleDesktopLyrics: () async {
+        await player.setDesktopLyricsEnabled(
+          !player.desktopLyricsEnabled,
+          requestPermission: false,
+        );
+      },
+    );
+    player.addListener(handler.refreshMediaControls);
+
+    const song = Song(id: "1", hash: "first", title: "歌曲", artist: "歌手");
+    player.currentSong = song;
+    player.setAppForeground(false);
+    await handler.setSongQueue(
+      queueSongs: [song],
+      queueIndex: 0,
+      currentSong: song,
+    );
+    var state = handler.playbackState.value;
+    final favorite = state.controls.first.customAction!;
+    final lyrics = state.controls.last.customAction!;
+    expect(state.controls.map((control) => control.label), [
+      "添加到我喜欢",
+      MediaControl.skipToPrevious.label,
+      MediaControl.play.label,
+      MediaControl.skipToNext.label,
+      "开启桌面歌词",
+    ]);
+    expect(state.androidCompactActionIndices, [1, 2, 3]);
+
+    await handler.customAction(favorite.name, favorite.extras);
+    expect(handler.playbackState.value.controls.first.label, "从我喜欢移除");
+    await handler.customAction(favorite.name, favorite.extras);
+    expect(handler.playbackState.value.controls.first.label, "添加到我喜欢");
+
+    final prefs = await SharedPreferences.getInstance();
+    overlayPermissionGranted = false;
+    await handler.customAction(lyrics.name);
+    expect(handler.playbackState.value.controls.last.label, "开启桌面歌词");
+    expect(prefs.getBool("settings.desktop_lyrics_enabled"), isNot(true));
+    expect(lyricCalls, isNot(contains("requestPermission")));
+
+    overlayPermissionGranted = true;
+    await handler.customAction(lyrics.name);
+    expect(handler.playbackState.value.controls.last.label, "关闭桌面歌词");
+    expect(prefs.getBool("settings.desktop_lyrics_enabled"), isTrue);
+    expect(lyricCalls, contains("show"));
+    await player.setDesktopLyricsEnabled(false);
+    expect(handler.playbackState.value.controls.last.label, "开启桌面歌词");
+    await player.setDesktopLyricsEnabled(true);
+    await handler.customAction(lyrics.name);
+    expect(handler.playbackState.value.controls.last.label, "开启桌面歌词");
+    expect(prefs.getBool("settings.desktop_lyrics_enabled"), isFalse);
+    expect(lyricCalls.last, "hide");
+
+    const next = Song(
+      id: "2",
+      hash: "next",
+      title: "下一首歌",
+      artist: "歌手",
+      source: SongSource.local,
+    );
+    await handler.setSongQueue(
+      queueSongs: [next],
+      queueIndex: 0,
+      currentSong: next,
+    );
+    await handler.customAction(favorite.name, favorite.extras);
+    expect(liked, isFalse);
+    state = handler.playbackState.value;
+    expect(state.controls.length, 4);
+    expect(state.androidCompactActionIndices, [0, 1, 2]);
+    handler.detachNotificationControls();
+    expect(handler.playbackState.value.controls.length, 3);
   });
 }

@@ -25,6 +25,7 @@ import 'ui/adaptive_layout.dart';
 import 'ui/app_theme.dart';
 import 'ui/pages/app_shell.dart';
 import 'ui/pages/login_page.dart';
+import 'ui/widgets/favorite_button.dart';
 import 'ui/widgets/toast.dart';
 
 Future<void> main() async {
@@ -105,27 +106,27 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
       ..cacheService = _cacheService
       ..localMusic = _localMusic;
     _theme = widget.themeController;
-    _wireSystemMediaFavorite();
+    _wireSystemMediaControls();
     _auth.restore();
     _downloads.initialize();
     _restorePlaybackState();
     DeepLinkService.initialize(player: _player, api: _api);
   }
 
-  /// 把收藏能力接入系统媒体通知（锁屏/状态栏下拉的播放器）。
-  ///
-  /// audio_service 0.18 的 MediaControl.custom 会在 Android 13+ 的系统
-  /// 媒体控制中渲染自定义按钮（占用自定义动作槽位）；点击经插件转发到
-  /// [MusicAudioHandler.customAction]，最终执行 [_toggleFavoriteFromControls]。
-  void _wireSystemMediaFavorite() {
-    widget.audioHandler.attachFavoriteControl(
-      isFavorite: () {
-        final song = _player.currentSong;
-        return song != null && _auth.isLiked(song);
-      },
-      onToggle: _toggleFavoriteFromControls,
+  /// 系统媒体通知复用应用内的收藏状态和桌面歌词设置。
+  void _wireSystemMediaControls() {
+    final supportsDesktopLyrics = _player.isDesktopLyricsSupported;
+    widget.audioHandler.attachNotificationControls(
+      favoriteState: (song) =>
+          FavoriteAction.canToggle(song) ? _auth.isLiked(song) : null,
+      onToggleFavorite: _toggleFavoriteFromControls,
+      isDesktopLyricsEnabled: supportsDesktopLyrics
+          ? () => _player.desktopLyricsEnabled
+          : null,
+      onToggleDesktopLyrics: supportsDesktopLyrics
+          ? _toggleDesktopLyricsFromControls
+          : null,
     );
-    // 收藏状态、登录态、歌单加载、切歌都会改变按钮图标/可用性。
     _auth.addListener(_refreshSystemMediaControls);
     _player.addListener(_refreshSystemMediaControls);
   }
@@ -136,28 +137,51 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     widget.audioHandler.refreshMediaControls();
   }
 
-  /// 系统媒体通知收藏按钮的点击处理：与界面内 FavoriteAction 同一守卫逻辑，
-  /// 走酷狗「我喜欢」歌单接口，失败回滚由 AuthController 内部处理。
-  Future<void> _toggleFavoriteFromControls() async {
-    final song = _player.currentSong;
-    if (song == null) return;
-    if (song.source != SongSource.kugou) {
-      Toast.info('该音源暂不支持收藏');
-      return;
-    }
+  Future<void> _toggleFavoriteFromControls(Song song) async {
+    if (!FavoriteAction.canToggle(song)) return;
     if (!_auth.isLoggedIn) {
-      Toast.info('请先登录后再收藏');
+      await _showMediaControlFeedback('请先登录后再收藏');
       return;
     }
     if (_auth.likedPlaylist == null) {
-      Toast.info('收藏列表加载中，请稍后重试');
+      await _showMediaControlFeedback('收藏列表加载中，请稍后重试');
       return;
     }
     try {
       await _auth.toggleLike(song);
     } catch (_) {
-      Toast.error('操作失败，请稍后重试');
+      await _showMediaControlFeedback('收藏操作失败，请稍后重试');
     }
+  }
+
+  Future<void> _toggleDesktopLyricsFromControls() async {
+    await _player.settingsRestored;
+    if (!mounted) return;
+    try {
+      // 从通知操作时只给权限提示，用户可在应用设置内授权。
+      final applied = await _player.setDesktopLyricsEnabled(
+        !_player.desktopLyricsEnabled,
+        requestPermission: false,
+      );
+      if (!applied) {
+        await _showMediaControlFeedback('请在设置中开启桌面歌词并授权悬浮窗');
+      }
+    } catch (_) {
+      await _showMediaControlFeedback('桌面歌词切换失败，请稍后重试');
+    }
+  }
+
+  /// 系统 Toast 在应用退到后台时仍可提供操作反馈。
+  Future<void> _showMediaControlFeedback(String message) async {
+    if (!mounted) return;
+    const channel = MethodChannel('kgka_music_hl/media_controls');
+    try {
+      await channel.invokeMethod<void>('showFeedback', message);
+      return;
+    } on MissingPluginException {
+      // 不支持系统 Toast 时使用应用内提示。
+    }
+    if (mounted) Toast.info(message);
   }
 
   /// 恢复上次的播放队列和进度。
@@ -232,7 +256,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_refreshSystemMediaControls);
-    widget.audioHandler.detachFavoriteControl();
+    widget.audioHandler.detachNotificationControls();
     _auth.dispose();
     // 退出前保存播放状态
     _player.persistCurrentStateSync();

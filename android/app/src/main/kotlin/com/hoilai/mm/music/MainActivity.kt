@@ -20,6 +20,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.DynamicsProcessing
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -131,6 +132,20 @@ class MainActivity : AudioServiceActivity() {
                 when (call.method) {
                     "isAutomotive" -> result.success(isAutomotiveDevice())
                     "getAndroidSdkInt" -> result.success(Build.VERSION.SDK_INT)
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kgka_music_hl/media_controls")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showFeedback" -> {
+                        val message = call.arguments as? String
+                        if (!message.isNullOrBlank()) {
+                            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -482,6 +482,7 @@ class PlayerController extends ChangeNotifier {
   // 普通蓝牙车机只读取 AVRCP 标题，不会读取手机上的歌词广播或 extras。
   bool bluetoothLyricsTitleSyncEnabled = true;
   bool desktopLyricsEnabled = false;
+  bool _desktopLyricsSettingInProgress = false;
   DesktopLyricsSettings desktopLyricsSettings = const DesktopLyricsSettings();
   Timer? _autoResumeTimer;
 
@@ -2110,29 +2111,33 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setDesktopLyricsEnabled(bool enabled) async {
-    if (desktopLyricsEnabled == enabled) return;
-    desktopLyricsEnabled = enabled;
-    _desktopLyricsUserDismissed = false;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_desktopLyricsEnabledSettingKey, enabled);
-    notifyListeners();
-
-    if (enabled) {
-      final hasPermission = await _desktopLyrics.checkPermission();
-      if (!hasPermission) {
-        desktopLyricsEnabled = false;
-        await prefs.setBool(_desktopLyricsEnabledSettingKey, false);
-        notifyListeners();
-        await _desktopLyrics.requestPermission();
-        return;
+  /// 缺少悬浮窗权限时返回 false，系统按钮据此提示用户在应用内授权。
+  Future<bool> setDesktopLyricsEnabled(
+    bool enabled, {
+    bool requestPermission = true,
+  }) async {
+    if (_desktopLyricsSettingInProgress || desktopLyricsEnabled == enabled) {
+      return true;
+    }
+    _desktopLyricsSettingInProgress = true;
+    try {
+      if (enabled && !await _desktopLyrics.checkPermission()) {
+        if (requestPermission) await _desktopLyrics.requestPermission();
+        return false;
       }
-      final song = currentSong;
-      if (song != null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_desktopLyricsEnabledSettingKey, enabled);
+      desktopLyricsEnabled = enabled;
+      _desktopLyricsUserDismissed = false;
+      notifyListeners();
+      if (!enabled) {
+        await _desktopLyrics.hide();
+      } else if (currentSong != null) {
         await _syncDesktopLyricsVisibility();
       }
-    } else {
-      await _desktopLyrics.hide();
+      return true;
+    } finally {
+      _desktopLyricsSettingInProgress = false;
     }
   }
 
