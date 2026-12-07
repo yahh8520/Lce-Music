@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../design_tokens.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
 import '../../controllers/auth_controller.dart';
@@ -145,8 +146,21 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _showRegistrationGuide() async {
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    final opened = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _PhoneRegistrationDialog(),
+    );
+    if (opened == true && mounted) {
+      // 从官网回来仍可使用原手机号，重新获取验证码后再登录。
+      _codeController.clear();
+    }
+  }
+
   Future<void> _sendCode() async {
-    if (_codeSeconds > 0) return;
+    if (_codeSeconds > 0 || widget.auth.isLoading) return;
 
     final mobile = _mobileController.text.replaceAll(RegExp(r'\D'), '');
     if (!_mobilePattern.hasMatch(mobile)) {
@@ -166,6 +180,8 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         _startCodeCountdown();
         _codeFocus.requestFocus();
       }
+    } on PhoneAccountNotFoundException {
+      await _showRegistrationGuide();
     } catch (e) {
       if (!mounted) return;
       _showErrorDialog(e.toString());
@@ -192,6 +208,7 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   }
 
   Future<void> _login() async {
+    if (widget.auth.isLoading) return;
     final mobile = _mobileController.text.replaceAll(RegExp(r'\D'), '');
     final code = _codeController.text.replaceAll(RegExp(r'\D'), '');
     if (!_mobilePattern.hasMatch(mobile)) {
@@ -218,6 +235,8 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
       if (result?.requiresUserSelection == true) {
         await _showAccountSelection(result!.accounts, mobile, code, result.message);
       }
+    } on PhoneAccountNotFoundException {
+      await _showRegistrationGuide();
     } catch (e) {
       if (!mounted) return;
       _showErrorDialog(e.toString());
@@ -250,6 +269,8 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
       if (widget.auth.errorMessage != null && widget.auth.errorMessage!.isNotEmpty) {
         _showErrorDialog(widget.auth.errorMessage!);
       }
+    } on PhoneAccountNotFoundException {
+      await _showRegistrationGuide();
     } catch (e) {
       if (!mounted) return;
       _showErrorDialog(e.toString());
@@ -502,6 +523,120 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
                 icon: const Icon(Icons.dns_rounded),
                 onPressed: () => _editApiBaseUrl(context),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PhoneRegistrationDialog extends StatefulWidget {
+  const _PhoneRegistrationDialog();
+
+  @override
+  State<_PhoneRegistrationDialog> createState() =>
+      _PhoneRegistrationDialogState();
+}
+
+class _PhoneRegistrationDialogState extends State<_PhoneRegistrationDialog> {
+  static final _registrationUrl = Uri.https(
+    'm.kugou.com',
+    '/loginReg.php',
+    {'act': 'login'},
+  );
+
+  bool _opening = false;
+  bool _launchFailed = false;
+
+  Future<void> _openOfficialPage() async {
+    setState(() {
+      _opening = true;
+      _launchFailed = false;
+    });
+
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        _registrationUrl,
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException {
+      // 平台无法打开链接时，保留弹窗并允许重试。
+    } on MissingPluginException {
+      // 部分运行环境可能没有可用的浏览器启动插件。
+    }
+    if (!mounted) return;
+    if (opened) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _opening = false;
+      _launchFailed = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return AlertDialog(
+      scrollable: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+      ),
+      icon: Center(
+        child: CircleAvatar(
+          radius: 26,
+          backgroundColor: colors.primaryContainer,
+          foregroundColor: colors.onPrimaryContainer,
+          child: const Icon(Icons.person_add_alt_1_rounded, size: 27),
+        ),
+      ),
+      title: const Text(
+        '账号尚未注册',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontWeight: FontWeight.bold),
+      ),
+      content: SizedBox(
+        width: 320,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '将在默认浏览器打开酷狗官网。注册完成后，请返回 Lce Music 登录。',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            if (_launchFailed) ...[
+              const SizedBox(height: 12),
+              Text(
+                '无法打开浏览器，请重试。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: colors.error),
+              ),
+            ],
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _opening ? null : _openOfficialPage,
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: Text(_opening ? '正在打开…' : '去酷狗官网注册')),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.open_in_new_rounded, size: 18),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: _opening ? null : () => Navigator.of(context).pop(false),
+              child: const Text('返回登录'),
             ),
           ],
         ),
