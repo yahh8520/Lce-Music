@@ -22,6 +22,9 @@ fun hasReleaseSigning(): Boolean = keystorePropertiesFile.exists() &&
     !keystoreProperties.getProperty("keyAlias").isNullOrBlank() &&
     !keystoreProperties.getProperty("keyPassword").isNullOrBlank()
 
+/** 保留现有构建对应用 ID 的显式覆盖。 */
+val customPackageName = (project.findProperty("customPackageName") as? String)?.trim()
+
 android {
     namespace = "com.hoilai.mm.music"
     compileSdk = 37
@@ -44,9 +47,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        val customPkg = (project.findProperty("customPackageName") as? String)?.trim()
-        applicationId = if (!customPkg.isNullOrEmpty()) customPkg else "com.hoilai.mm.music"
+        applicationId = customPackageName?.takeIf { it.isNotEmpty() } ?: "com.hoilai.mm.music"
+        manifestPlaceholders["appLabel"] = "KA Music"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // 不能用 flutter.minSdkVersion（CI 的 Flutter 3.47.1 解析为 24）：
@@ -90,6 +92,11 @@ android {
             )
         }
         debug {
+            // 调试包使用独立应用 ID，可与正式版同时安装。
+            if (customPackageName.isNullOrEmpty()) {
+                applicationIdSuffix = ".notificationtest"
+            }
+            manifestPlaceholders["appLabel"] = "KA Music 测试版"
             isMinifyEnabled = false
         }
     }

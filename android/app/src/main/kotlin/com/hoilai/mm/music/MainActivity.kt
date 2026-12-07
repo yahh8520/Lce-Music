@@ -125,11 +125,12 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
 
-        // 车机检测：isAutomotive 判别车机。
+        // Flutter 根据设备 API 级别判断是否需要运行时通知权限。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kgka_music_hl/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isAutomotive" -> result.success(isAutomotiveDevice())
+                    "getAndroidSdkInt" -> result.success(Build.VERSION.SDK_INT)
                     else -> result.notImplemented()
                 }
             }
