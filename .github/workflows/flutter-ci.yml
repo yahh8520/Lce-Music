@@ -13,9 +13,10 @@ name: Flutter Analyze & Build Check
 # 两个 job 合成一个，避免重复 checkout + 装 SDK（每次约省 40s）。
 on:
   push:
-    # 只在主干上打包；其它分支交给 pull_request 触发，避免同一分支跑两遍。
     branches:
       - master
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
 
@@ -97,35 +98,55 @@ jobs:
       - name: Test
         run: flutter test
 
-      # release 签名：android/app/build.gradle.kts 从 android/key.properties 读取。
-      # 有 secrets 就写 key.properties 用正式证书签名；没有就留空，Gradle 会按
-      # build.gradle.kts 里的逻辑回退 debug 签名（仍然是 release 构建）。
-      #   ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
-      #   ANDROID_KEYSTORE_BASE64（可选，不给就用仓库里已跟踪的 buildKey.keystore）
+      # 主干可生成调试签名产物供验证，版本标签必须使用完整的专用发布凭据。
       - name: Configure release signing
+        if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [[ -n "$STORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
-            if [[ -n "$KEYSTORE_B64" ]]; then
-              echo "$KEYSTORE_B64" | base64 -d > android/release.keystore
-              STORE_FILE="../release.keystore"
-            else
-              STORE_FILE="../buildKey.keystore"
+          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::版本标签构建需要全部四项 Android 发布签名 Secret。"
+              exit 1
             fi
-            cat > android/key.properties <<EOF
-          storeFile=$STORE_FILE
-          storePassword=$STORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
-            echo "已写入 android/key.properties，release 使用正式证书签名"
-          else
-            echo "::warning::未提供签名 secrets，release APK 将使用 debug 签名"
+            echo "::warning::Android 发布签名配置不完整，本次构建将使用调试签名。"
+            exit 0
           fi
+
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/lce-android-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          # 以密钥库中的证书为准，后续 APK 必须通过签名校验且证书一致。
+          fingerprint=$(keytool -exportcert -keystore "$KEYSTORE_PATH" \
+            -alias "$KEY_ALIAS" -storepass:env STORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          printf 'EXPECTED_APK_CERT_SHA256=%s\n' "$fingerprint" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          def property_value(value):
+              # Properties.load(InputStream) 使用 ISO-8859-1，按 UTF-16 码元转义以保留密码原值。
+              units = value.encode("utf-16-be")
+              return "".join(
+                  "\\u" + units[index:index + 2].hex()
+                  for index in range(0, len(units), 2)
+              )
+
+          properties = {
+              "storeFile": "KEYSTORE_PATH",
+              "storePassword": "STORE_PASSWORD",
+              "keyAlias": "KEY_ALIAS",
+              "keyPassword": "KEY_PASSWORD",
+          }
+          Path("android/key.properties").write_text(
+              "".join(f"{key}={property_value(os.environ[name])}\n" for key, name in properties.items()),
+              encoding="ascii",
+          )
+          PY
+        shell: bash
 
       # 没有正式签名时 Gradle 会回退到 ~/.android/debug.keystore，而 runner 每次都是
       # 全新环境、debug keystore 每次随机生成 → 每次产出的 APK 签名都不同，覆盖安装会
@@ -140,12 +161,23 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - name: Show artifact info
+      - name: Verify APK signature
+        shell: bash
         run: |
-          ls -lh build/app/outputs/flutter-apk/
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          if [[ -n "$APKSIGNER" ]]; then
-            "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk || true
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [[ -z "$apksigner" ]]; then
+            echo "::error::找不到 Android SDK apksigner。"
+            exit 1
+          fi
+          signature=$("$apksigner" verify --print-certs "$apk")
+          printf '%s\n' "$signature"
+          if [[ -n "${EXPECTED_APK_CERT_SHA256:-}" ]]; then
+            actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$signature")
+            if [[ "$actual" != "$EXPECTED_APK_CERT_SHA256" ]]; then
+              echo "::error::APK 签名证书与配置的 Android 发布证书不一致。"
+              exit 1
+            fi
           fi
 
       - name: Upload release APK
@@ -155,3 +187,23 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+  publish-android:
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lce-music-release-apk
+          path: release
+
+      - name: Name Android release asset
+        run: mv release/app-release.apk "release/lce-music-android-${GITHUB_REF_NAME}.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/lce-music-android-*.apk
+          fail_on_unmatched_files: true
