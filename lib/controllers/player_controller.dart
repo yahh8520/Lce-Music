@@ -268,7 +268,7 @@ class PlayerController extends ChangeNotifier {
       onNext: next,
       onPrevious: previous,
       onPause: _cancelAutomaticResume,
-      onPlay: _handleManualPlay,
+      onPlay: play,
     );
     _desktopLyrics.setVisibilityChangedHandler(_handleDesktopLyricsVisibility);
     _positionSub = audioPlayer.positionStream.listen((value) {
@@ -336,6 +336,7 @@ class PlayerController extends ChangeNotifier {
   final MusicAudioHandler _audioHandler;
   final Future<AudioSession> Function() _audioSessionProvider;
   late final Future<void> _audioSessionReady;
+  Future<void> _androidFocusTail = Future<void>.value();
 
   /// 持久化设置恢复完成信号。
   ///
@@ -469,6 +470,12 @@ class PlayerController extends ChangeNotifier {
   bool bassBoostEnabled = false;
   double bassBoostStrength = 0.45;
   bool audioInterruptionEnabled = true;
+  bool get supportsConcurrentAudio =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _mixesAndroidAudio =>
+      supportsConcurrentAudio && !audioInterruptionEnabled;
+  bool _androidFocusNeedsRenewal = false;
+
   bool autoResumeAfterInterruption = true;
   bool autoPlayOnDeviceConnected = false;
 
@@ -903,13 +910,20 @@ class PlayerController extends ChangeNotifier {
     await _audioSessionReady;
     // A disconnect may arrive while a song URL or source is still loading.
     // Only a later explicit play request may release this block.
-    if ((expectedRequest != null && expectedRequest != _playRequestSerial) ||
-        expectedIntent != _playbackIntentSerial ||
-        _resumeBlockedByDisconnect ||
-        (_interruptionRequiresPause &&
+    bool canStart() =>
+        (expectedRequest == null || expectedRequest == _playRequestSerial) &&
+        expectedIntent == _playbackIntentSerial &&
+        !_resumeBlockedByDisconnect &&
+        !(_interruptionRequiresPause &&
             audioInterruptionEnabled &&
-            !allowDuringInterruption)) {
-      return;
+            !allowDuringInterruption);
+    if (!canStart()) return;
+    if (supportsConcurrentAudio) {
+      final granted = await _serializeAndroidFocusChange(
+        () async => canStart() && await _requestAndroidAudioFocus(),
+      );
+      if (!canStart()) return;
+      if (!granted) throw StateError('暂时无法取得音频焦点，请稍后重试');
     }
     // User intent is recorded at the public entry point, before any network or
     // source loading. Completing that work must never grant fresh permission.
@@ -1498,11 +1512,19 @@ class PlayerController extends ChangeNotifier {
     } else {
       _handleManualPlay();
       final intentSerial = _playbackIntentSerial;
+      errorMessage = null;
       if (audioPlayer.processingState == ProcessingState.completed) {
         await _audioHandler.seek(Duration.zero);
         _completedPlayRequest = null;
       }
-      await _startPlayback(expectedIntent: intentSerial);
+      try {
+        await _startPlayback(expectedIntent: intentSerial);
+      } catch (error) {
+        if (intentSerial != _playbackIntentSerial) return;
+        errorMessage = error.toString();
+        debugPrint('[Lce Music][playback] resume failed: $error');
+        notifyListeners();
+      }
     }
   }
 
@@ -1873,6 +1895,16 @@ class PlayerController extends ChangeNotifier {
       final session = await _audioSessionProvider();
       await session.configure(_audioSessionConfiguration);
       _interruptionSub = session.interruptionEventStream.listen((event) {
+        if (_mixesAndroidAudio) return;
+        if (supportsConcurrentAudio &&
+            event.begin &&
+            event.type == AudioInterruptionType.unknown) {
+          // Android 永久失焦不会收到恢复事件，取消自动续播并允许下一次主动播放。
+          _cancelAutomaticResume();
+          _clearAudioInterruption();
+          unawaited(_audioHandler.pause(userInitiated: false));
+          return;
+        }
         if (event.begin) {
           _autoResumeTimer?.cancel();
           _autoResumeSerial++;
@@ -1893,6 +1925,7 @@ class PlayerController extends ChangeNotifier {
           // 音频焦点丢失可能没有单独的 duck 结束事件。
           _restoreDuckedVolume();
           _interruptionRequiresPause = true;
+          if (supportsConcurrentAudio) _androidFocusNeedsRenewal = true;
           if (audioInterruptionEnabled) {
             unawaited(_audioHandler.pause(userInitiated: false));
           } else if (_wasPlayingAtInterruption) {
@@ -1902,11 +1935,10 @@ class PlayerController extends ChangeNotifier {
             );
           }
         } else {
+          if (!_isAudioInterrupted) return;
           final shouldResume = _wasPlayingAtInterruption;
-          _wasPlayingAtInterruption = false;
-          _isAudioInterrupted = false;
-          _interruptionRequiresPause = false;
-          _restoreDuckedVolume();
+          _androidFocusNeedsRenewal = false;
+          _clearAudioInterruption();
           if (event.type != AudioInterruptionType.duck &&
               audioInterruptionEnabled &&
               (!autoResumeAfterInterruption ||
@@ -1925,11 +1957,7 @@ class PlayerController extends ChangeNotifier {
       });
       _becomingNoisySub = session.becomingNoisyEventStream.listen((_) {
         if (autoPauseOnDeviceDisconnect) {
-          _resumeBlockedByDisconnect = true;
-          _cancelAutomaticResume();
-          _restoreDuckedVolume();
-          // 即使来电已经暂停，也要撤销正在启动的播放请求。
-          unawaited(_audioHandler.pause(userInitiated: false));
+          _pauseOnAudioDeviceDisconnect();
           return;
         }
         if (!audioInterruptionEnabled) {
@@ -1945,27 +1973,20 @@ class PlayerController extends ChangeNotifier {
       _previousDevices = await session.getDevices();
       _devicesSub = session.devicesStream.listen((devices) {
         if (_previousDevices != null) {
-          final addedDevices = devices.difference(_previousDevices!);
-          if (addedDevices.isNotEmpty) {
-            // ignore: experimental_member_use
-            final hasNewAudioDevice = addedDevices.any(
-              (d) =>
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.bluetoothA2dp ||
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.bluetoothLe ||
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.bluetoothSco ||
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.wiredHeadset ||
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.wiredHeadphones ||
-                  // ignore: experimental_member_use
-                  d.type == AudioDeviceType.carAudio,
-            );
+          final previousDevices = _previousDevices!;
+          final hasNewAudioDevice = devices
+              .difference(previousDevices)
+              .any(_isHeadsetOrCarDevice);
+          // audio_session 仅在持有焦点时订阅 noisy。混播时改用设备断开事件。
+          if (_mixesAndroidAudio &&
+              autoPauseOnDeviceDisconnect &&
+              !devices.any(_isHeadsetOrCarOutput) &&
+              previousDevices.any(_isHeadsetOrCarOutput)) {
+            _pauseOnAudioDeviceDisconnect();
+          }
 
-            if (hasNewAudioDevice &&
-                autoPlayOnDeviceConnected &&
+          if (hasNewAudioDevice) {
+            if (autoPlayOnDeviceConnected &&
                 currentSong != null &&
                 !audioPlayer.playing &&
                 !_isAudioInterrupted) {
@@ -1987,6 +2008,33 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  bool _isHeadsetOrCarDevice(AudioDevice device) {
+    final type = device.type;
+    // ignore: experimental_member_use
+    return type == AudioDeviceType.bluetoothA2dp ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.bluetoothLe ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.bluetoothSco ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.wiredHeadset ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.wiredHeadphones ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.carAudio;
+  }
+
+  bool _isHeadsetOrCarOutput(AudioDevice device) =>
+      device.isOutput && _isHeadsetOrCarDevice(device);
+
+  void _pauseOnAudioDeviceDisconnect() {
+    _resumeBlockedByDisconnect = true;
+    _cancelAutomaticResume();
+    _restoreDuckedVolume();
+    // 即使来电已经暂停，也要撤销正在启动的播放请求。
+    unawaited(_audioHandler.pause(userInitiated: false));
+  }
+
   void _cancelAutomaticResume() {
     _autoResumeTimer?.cancel();
     _autoResumeTimer = null;
@@ -1998,6 +2046,17 @@ class PlayerController extends ChangeNotifier {
   void _handleManualPlay() {
     _cancelAutomaticResume();
     _resumeBlockedByDisconnect = false;
+    if (supportsConcurrentAudio && _interruptionRequiresPause) {
+      _clearAudioInterruption();
+    } else {
+      _restoreDuckedVolume();
+    }
+  }
+
+  void _clearAudioInterruption() {
+    _wasPlayingAtInterruption = false;
+    _isAudioInterrupted = false;
+    _interruptionRequiresPause = false;
     _restoreDuckedVolume();
   }
 
@@ -2054,30 +2113,28 @@ class PlayerController extends ChangeNotifier {
           currentSong == null) {
         return;
       }
-      await _startPlayback(
-        expectedIntent: intentSerial,
-        allowDuringInterruption: allowDuringInterruption,
-      );
+      try {
+        await _startPlayback(
+          expectedIntent: intentSerial,
+          allowDuringInterruption: allowDuringInterruption,
+        );
+      } catch (error) {
+        debugPrint('[Lce Music][playback] auto-resume failed: $error');
+      }
     });
   }
 
-  /// 根据打断设置生成 AudioSessionConfiguration。
-  ///
-  /// 阻止打断时使用 [AndroidAudioFocusGainType.gain] 并禁用 androidWillPauseWhenDucked，
-  /// 向系统声明不希望被其他 App 打断。同时配合 interruptionEventStream 中的
-  /// 主动恢复播放作为双保险。
+  /// Android 的混播由是否申请焦点决定，其他平台保留原有会话配置。
   AudioSessionConfiguration get _audioSessionConfiguration {
-    if (audioInterruptionEnabled) {
+    if (supportsConcurrentAudio || audioInterruptionEnabled) {
       return const AudioSessionConfiguration.music();
     }
-    // 阻止打断模式：声明需要独占音频焦点，不因降音暂停
     return const AudioSessionConfiguration(
       androidAudioAttributes: AndroidAudioAttributes(
         contentType: AndroidAudioContentType.music,
         usage: AndroidAudioUsage.media,
       ),
       androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
-      // 不因其他 App 降音而暂停
       androidWillPauseWhenDucked: false,
     );
   }
@@ -2085,12 +2142,64 @@ class PlayerController extends ChangeNotifier {
   Future<void> setAudioInterruptionEnabled(bool enabled) async {
     if (audioInterruptionEnabled == enabled) return;
     audioInterruptionEnabled = enabled;
-    if (!enabled) _restoreDuckedVolume();
+    if (!enabled) {
+      if (supportsConcurrentAudio) {
+        _autoResumeTimer?.cancel();
+        _autoResumeSerial++;
+        _clearAudioInterruption();
+      } else {
+        _restoreDuckedVolume();
+      }
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_audioInterruptionEnabledSettingKey, enabled);
-    // 设置变更后立即重新配置 AudioSession，使新策略生效
-    unawaited(_reconfigureAudioSession());
     notifyListeners();
+    if (supportsConcurrentAudio) {
+      await _audioSessionReady;
+      await _serializeAndroidFocusChange(_applyAndroidAudioFocusSetting);
+    } else {
+      unawaited(_reconfigureAudioSession());
+    }
+  }
+
+  /// 串行处理开始播放和设置切换，避免弃用焦点与申请焦点互相覆盖。
+  Future<T> _serializeAndroidFocusChange<T>(Future<T> Function() action) async {
+    final previous = _androidFocusTail;
+    final completed = Completer<void>();
+    _androidFocusTail = completed.future;
+    try {
+      await previous;
+      return await action();
+    } finally {
+      completed.complete();
+    }
+  }
+
+  Future<bool> _requestAndroidAudioFocus() async {
+    if (_mixesAndroidAudio) return true;
+    final session = await _audioSessionProvider();
+    if (_androidFocusNeedsRenewal) {
+      await session.setActive(false);
+      _androidFocusNeedsRenewal = false;
+    }
+    final granted = await session.setActive(true);
+    // 插件会缓存未获批准的请求，清空后下次播放才会真正向系统重试。
+    if (!granted) await session.setActive(false);
+    return granted;
+  }
+
+  Future<void> _applyAndroidAudioFocusSetting() async {
+    try {
+      if (_mixesAndroidAudio) {
+        final session = await _audioSessionProvider();
+        await session.setActive(false);
+        _androidFocusNeedsRenewal = false;
+      } else if (audioPlayer.playing && !await _requestAndroidAudioFocus()) {
+        await _audioHandler.pause(userInitiated: false);
+      }
+    } catch (error) {
+      debugPrint('[Lce Music][playback] update audio focus failed: $error');
+    }
   }
 
   /// 重新配置 AudioSession 以应用最新的打断策略。

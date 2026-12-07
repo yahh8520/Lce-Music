@@ -12,7 +12,12 @@ import '../models/music_models.dart';
 class MusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   MusicAudioHandler({AudioPlayer? player})
-    : audioPlayer = player ?? AudioPlayer(handleInterruptions: false) {
+    : audioPlayer =
+          player ??
+          AudioPlayer(
+            handleInterruptions: false,
+            handleAudioSessionActivation: !_isAndroid,
+          ) {
     // 注意：不能使用 .map(...).pipe(playbackState)。pipe 内部是常驻
     // addStream，期间任何外部 playbackState.add()（如 refreshMediaControls）
     // 都会抛 "Bad state: You cannot add items while items are being added
@@ -25,11 +30,13 @@ class MusicAudioHandler extends BaseAudioHandler
   // Interruption and disconnect policy belongs to PlayerController. Letting
   // just_audio resume independently can bypass a user pause or disconnect.
   final AudioPlayer audioPlayer;
+  static bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<void> Function()? _onNext;
   Future<void> Function()? _onPrevious;
   void Function()? _onPause;
-  void Function()? _onPlay;
+  Future<void> Function()? _onPlay;
   int _queueIndex = 0;
   Song? _currentSong;
   Song? _sourceSong;
@@ -62,7 +69,7 @@ class MusicAudioHandler extends BaseAudioHandler
     required Future<void> Function() onNext,
     required Future<void> Function() onPrevious,
     void Function()? onPause,
-    void Function()? onPlay,
+    Future<void> Function()? onPlay,
   }) {
     _onNext = onNext;
     _onPrevious = onPrevious;
@@ -277,14 +284,18 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play({bool userInitiated = true}) async {
-    if (userInitiated) _onPlay?.call();
+    // 通知和锁屏的播放命令走与应用内相同的焦点检查及恢复逻辑。
+    final onPlay = _onPlay;
+    if (userInitiated && onPlay != null) {
+      await onPlay();
+      return;
+    }
     final sessionId = ++_playSessionId;
     Object? lastError;
 
-    final isMobileOrMac =
+    final isApplePlatform =
         !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS ||
+        (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS);
 
     // iOS 首次设置音源后，just_audio 可能短暂发出 playing=true，
@@ -298,7 +309,7 @@ class MusicAudioHandler extends BaseAudioHandler
           '[Lce Music][playback] start-attempt=${attempt + 1} '
           'state=${audioPlayer.processingState.name}',
         );
-        if (isMobileOrMac) {
+        if (isApplePlatform) {
           try {
             final session = await AudioSession.instance;
             await session.setActive(true);

@@ -12,6 +12,7 @@ class AudioInterruptionSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final supportsConcurrentAudio = player.supportsConcurrentAudio;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -77,9 +78,13 @@ class AudioInterruptionSettingsPage extends StatelessWidget {
                           Icons.block_rounded,
                           color: colorScheme.primary,
                         ),
-                        title: const Text('阻止后台打断'),
-                        subtitle: const Text(
-                          '其他 App 播放音频时不会暂停当前音乐',
+                        title: Text(
+                          supportsConcurrentAudio ? '允许与其他应用同时播放' : '阻止后台打断',
+                        ),
+                        subtitle: Text(
+                          supportsConcurrentAudio
+                              ? '开启后，本应用不请求音频焦点。实际混播取决于系统和其他应用。'
+                              : '尝试在其他应用播放音频时继续播放音乐',
                         ),
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -92,7 +97,11 @@ class AudioInterruptionSettingsPage extends StatelessWidget {
                       ),
                       SwitchListTile(
                         value: player.autoResumeAfterInterruption,
-                        onChanged: player.setAutoResumeAfterInterruption,
+                        onChanged:
+                            supportsConcurrentAudio &&
+                                !player.audioInterruptionEnabled
+                            ? null
+                            : player.setAutoResumeAfterInterruption,
                         secondary: Icon(
                           Icons.play_circle_outline_rounded,
                           color: colorScheme.primary,
@@ -145,13 +154,13 @@ class AudioInterruptionSettingsPage extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          '兼容性提示：vivo / iQOO 等 OriginOS 系统对安卓音频框架做了深度定制，'
-                          '本功能在这些设备上可能无法正常生效。目前暂无适配方案，'
-                          '如遇到问题建议在系统设置中关闭相关后台音频优化。',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            height: 1.5,
-                          ),
+                          '来电、闹钟或手机的音频策略仍可能暂停或静音。'
+                          '因其他应用播放而暂停后，可以手动再点播放。',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                height: 1.5,
+                              ),
                         ),
                       ),
                     ],
