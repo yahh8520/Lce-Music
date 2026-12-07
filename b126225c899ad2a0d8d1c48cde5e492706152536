@@ -1,0 +1,41 @@
+lib/ui/widgets/song_action_sheets.dart
+  ae1b112cb0c21430 10,268-322,326,392,394-404,406-415,417-421
+lib/controllers/auth_controller.dart
+  ae1b112cb0c21430 289-353
+lib/ui/widgets/song_selection_bar.dart
+  ae1b112cb0c21430 1-104
+lib/ui/pages/playlist_detail_page.dart
+  ae1b112cb0c21430 28,87,90,364,369,391,404,414-418,420,422-423,425,428-429,434-448,1285,1443-1445,1476-1481,1491,1494,1497-1498,1526,2131-2133
+test/song_batch_selection_test.dart
+  ae1b112cb0c21430 1-226
+lib/ui/pages/search_page.dart
+  ae1b112cb0c21430 20,52-53,68-70,95-105,170,186,230,347-435,593,745-747,751-752,764,773-785,824-826,1176-1180,1184,1218-1221,1646-1648,1659-1661,1680-1685,1693,1708-1715,1778,1792
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "b126225c899ad2a0d8d1c48cde5e492706152536",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 699,
+      "total_deletions": 153,
+      "accepted_lines": 1394,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/610b42c6606d13284ae4c5cb5a1aa93859956837f3d514eb1322c423bb426432",
+      "token_usage": {
+        "input_tokens": 385588,
+        "output_tokens": 117708,
+        "cache_read_tokens": 55044224,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
