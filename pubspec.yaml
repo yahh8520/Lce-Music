@@ -1,7 +1,7 @@
 name: lce_music
 description: "Lce Music 跨平台音乐播放器"
 publish_to: 'none'
-version: 3.4.1+2
+version: 4.0.0+400
 
 environment:
   sdk: ^3.11.5
