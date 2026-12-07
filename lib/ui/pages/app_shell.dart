@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
-import '../design_tokens.dart';
 import 'package:flutter/services.dart';
 
 import '../../controllers/auth_controller.dart';
@@ -10,6 +11,8 @@ import '../../controllers/theme_controller.dart';
 import '../../controllers/local_music_controller.dart';
 import '../../services/cache_service.dart';
 import '../../services/music_api.dart';
+import '../../services/notification_permission_service.dart';
+import '../design_tokens.dart';
 import '../widgets/liquid_glass_ui.dart';
 import '../widgets/favorite_button.dart';
 import '../widgets/mini_player.dart';
@@ -52,6 +55,7 @@ class _AppShellState extends State<AppShell>
   var _index = 1; // Default to '推荐' tab (index 1) in landscape
   var _lastHomeTab = 1; // Tracks the last active Home sub-tab (1 for Recommend, 2 for Radio)
   final _navigatorKey = GlobalKey<NavigatorState>();
+  bool _notificationPermissionCheckScheduled = false;
 
   // 播放页覆盖层
   bool _playerVisible = false;
@@ -67,6 +71,56 @@ class _AppShellState extends State<AppShell>
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
+    _scheduleNotificationPermissionCheck();
+  }
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleNotificationPermissionCheck();
+  }
+
+  /// 恢复登录时首页可能已挂载，等待会话就绪和首帧渲染后再检查权限。
+  void _scheduleNotificationPermissionCheck() {
+    if (_notificationPermissionCheckScheduled ||
+        widget.auth.isRestoring ||
+        !widget.auth.isLoggedIn) {
+      return;
+    }
+
+    _notificationPermissionCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.auth.isLoggedIn) return;
+      unawaited(
+        NotificationPermissionService.instance.maybeRequest(
+          explain: _explainNotificationPermission,
+        ),
+      );
+    });
+  }
+
+  /// 说明通知用途，用户确认后才进入系统权限弹窗。
+  Future<bool?> _explainNotificationPermission() async {
+    if (!mounted || !widget.auth.isLoggedIn) return null;
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('开启通知'),
+        content: const Text('允许 KA Music 显示通知，例如后台播放时的控制卡片。跳过后仍可正常播放。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('暂不开启'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('继续'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || !widget.auth.isLoggedIn) return null;
+    return choice ?? false;
   }
 
   @override

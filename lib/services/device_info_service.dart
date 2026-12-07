@@ -1,10 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// 设备类型检测服务。
-///
-/// 通过 MethodChannel 调用原生层判断是否为 Android Automotive 车机。
-/// 非 Android 平台恒返回 false。
+/// 查询 Android 设备类型和系统版本。
 class DeviceInfoService {
   const DeviceInfoService();
 
@@ -26,4 +23,15 @@ class DeviceInfoService {
     }
   }
 
+  /// 返回 Android API 级别，设备不支持或桥接不可用时返回 null。
+  Future<int?> getAndroidSdkInt() async {
+    if (!isSupportedPlatform) return null;
+    try {
+      return await _channel.invokeMethod<int>('getAndroidSdkInt');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }
