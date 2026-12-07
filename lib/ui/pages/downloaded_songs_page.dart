@@ -37,6 +37,7 @@ class DownloadedSongsPage extends StatefulWidget {
 class _DownloadedSongsPageState extends State<DownloadedSongsPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  _DownloadOrder _downloadOrder = _DownloadOrder.newestFirst;
 
   @override
   void initState() {
@@ -79,6 +80,9 @@ class _DownloadedSongsPageState extends State<DownloadedSongsPage>
                 auth: widget.auth,
                 player: widget.player,
                 downloads: widget.downloads,
+                order: _downloadOrder,
+                onOrderChanged: (order) =>
+                    setState(() => _downloadOrder = order),
               ),
               _PlayCacheList(downloads: widget.downloads),
             ],
@@ -100,6 +104,30 @@ class _DownloadedSongsPageState extends State<DownloadedSongsPage>
   }
 }
 
+enum _DownloadOrder {
+  newestFirst('下载时间降序'),
+  oldestFirst('下载时间升序');
+
+  const _DownloadOrder(this.desc);
+
+  final String desc;
+
+  int compare((int, DownloadEntry) left, (int, DownloadEntry) right) {
+    final leftTime = left.$2.downloadedAt;
+    final rightTime = right.$2.downloadedAt;
+    // 旧下载可能没有时间，始终排在有时间的记录之后，同时间项保持原顺序。
+    if (leftTime == null && rightTime != null) return 1;
+    if (leftTime != null && rightTime == null) return -1;
+    if (leftTime != null && rightTime != null) {
+      final order = this == newestFirst
+          ? rightTime.compareTo(leftTime)
+          : leftTime.compareTo(rightTime);
+      if (order != 0) return order;
+    }
+    return left.$1.compareTo(right.$1);
+  }
+}
+
 /// 已下载列表。
 class _DownloadedList extends StatelessWidget {
   const _DownloadedList({
@@ -107,12 +135,16 @@ class _DownloadedList extends StatelessWidget {
     required this.auth,
     required this.player,
     required this.downloads,
+    required this.order,
+    required this.onOrderChanged,
   });
 
   final MusicApi api;
   final AuthController auth;
   final PlayerController player;
   final DownloadController downloads;
+  final _DownloadOrder order;
+  final ValueChanged<_DownloadOrder> onOrderChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -120,8 +152,10 @@ class _DownloadedList extends StatelessWidget {
       animation: downloads,
       builder: (context, _) {
         final entries = downloads.downloadEntries;
-        final completed =
-            entries.where((e) => e.status == DownloadStatus.downloaded).toList();
+        final completed = entries.indexed
+            .where((item) => item.$2.status == DownloadStatus.downloaded)
+            .toList()
+          ..sort(order.compare);
         final downloading =
             entries.where((e) => e.status == DownloadStatus.downloading).toList();
         final failed =
@@ -145,6 +179,20 @@ class _DownloadedList extends StatelessWidget {
                           ),
                     ),
                     const Spacer(),
+                    PopupMenuButton<_DownloadOrder>(
+                      tooltip: '下载排序',
+                      icon: const Icon(Icons.sort_rounded),
+                      initialValue: order,
+                      onSelected: onOrderChanged,
+                      itemBuilder: (_) => [
+                        for (final option in _DownloadOrder.values)
+                          CheckedPopupMenuItem<_DownloadOrder>(
+                            value: option,
+                            checked: option == order,
+                            child: Text(option.desc),
+                          ),
+                      ],
+                    ),
                     TextButton(
                       onPressed: () => _confirmClearAll(context),
                       child: const Text('清空全部'),
@@ -152,13 +200,14 @@ class _DownloadedList extends StatelessWidget {
                   ],
                 ),
               ),
-              ...completed.map((entry) => _DownloadedSongRow(
-                    entry: entry,
-                    api: api,
-                    auth: auth,
-                    player: player,
-                    downloads: downloads,
-                  )),
+              for (final (_, entry) in completed)
+                _DownloadedSongRow(
+                  entry: entry,
+                  api: api,
+                  auth: auth,
+                  player: player,
+                  downloads: downloads,
+                ),
             ],
             if (downloading.isNotEmpty) ...[
               Padding(

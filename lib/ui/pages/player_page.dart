@@ -37,6 +37,14 @@ import 'song_detail_page.dart';
 import 'desktop_lyrics_settings_page.dart';
 import 'rhythm_game/rhythm_game_page.dart';
 
+const _lyricScaleKey = 'settings.lyric_scale';
+const _minLyricScale = 0.5;
+const _maxLyricScale = 1.6;
+
+/// 横屏和竖屏共用同一组字号档位，避免连续加减产生浮点误差。
+double _lyricScaleStep(double scale) =>
+    ((scale * 10).round() / 10).clamp(_minLyricScale, _maxLyricScale);
+
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
     super.key,
@@ -176,6 +184,30 @@ Future<void> _showAudioQualityPicker(
   Toast.success('已切换到 ${quality.label}');
 }
 
+SongSheetAction _addPlayingSongAction(
+  BuildContext context,
+  AuthController auth,
+  Song song,
+) {
+  return SongSheetAction(
+    icon: Icons.playlist_add_rounded,
+    title: '添加到歌单',
+    isGrid: true,
+    onTap: () async {
+      if (!context.mounted) return;
+      if (song.source != SongSource.kugou || song.hash.trim().isEmpty) {
+        Toast.info('这首歌暂不支持添加到歌单');
+        return;
+      }
+      if (!auth.isLoggedIn) {
+        Toast.info('请先登录后再添加歌曲');
+        return;
+      }
+      await showAddToPlaylistSheet(context: context, auth: auth, song: song);
+    },
+  );
+}
+
 class _PlayerBodyState extends State<_PlayerBody> {
   static const _posterPage = 0;
   static const _queuePage = 1;
@@ -272,6 +304,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
                                   player: widget.player,
                                   song: widget.song,
                                   onQueue: () => _goToPage(_queuePage),
+                                  onOpenLyrics: () => _goToPage(_lyricPage),
                                   isPageVisible:
                                       _page == _posterPage || _pageScrolling,
                                   isWatch: isWatch,
@@ -689,6 +722,7 @@ class _LandscapeHeader extends StatelessWidget {
       context: context,
       song: song,
       actions: [
+        _addPlayingSongAction(context, auth, song),
         SongSheetAction(
           icon: Icons.speed_rounded,
           title: '倍速播放',
@@ -716,13 +750,6 @@ class _LandscapeHeader extends StatelessWidget {
           subtitle: player.audioEffectsLabel,
           onTap: () => showAudioEffectsSheet(context: context, player: player),
         ),
-        if (song.source == SongSource.kugou)
-          SongSheetAction(
-            icon: Icons.playlist_add_rounded,
-            title: '添加到歌单',
-            onTap: () =>
-                showAddToPlaylistSheet(context: context, auth: auth, song: song),
-          ),
         SongSheetAction(
           icon: Icons.bedtime_rounded,
           title: '定时播放',
@@ -1031,8 +1058,6 @@ class _LandscapeLyricPanel extends StatefulWidget {
 }
 
 class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
-  static const _lyricScaleKey = 'settings.lyric_scale';
-
   late final LyricController _lyricController;
   late final Ticker _ticker;
   bool _isUserSelecting = false;
@@ -1067,12 +1092,13 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
   Future<void> _loadLyricScale() async {
     final prefs = await SharedPreferences.getInstance();
     if (mounted) {
-      setState(() => _lyricScale = prefs.getDouble(_lyricScaleKey) ?? 1.0);
+      final scale = prefs.getDouble(_lyricScaleKey) ?? 1.0;
+      setState(() => _lyricScale = _lyricScaleStep(scale));
     }
   }
 
   Future<void> _setLyricScale(double scale) async {
-    final clamped = scale.clamp(0.7, 1.6);
+    final clamped = _lyricScaleStep(scale);
     setState(() => _lyricScale = clamped);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_lyricScaleKey, clamped);
@@ -1255,14 +1281,18 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
               _GlassIconButton(
                 tooltip: '缩小歌词',
                 size: 32,
-                onPressed: () => _setLyricScale(_lyricScale - 0.1),
+                onPressed: _lyricScale > _minLyricScale
+                    ? () => _setLyricScale(_lyricScale - 0.1)
+                    : null,
                 icon: Icons.text_decrease_rounded,
               ),
               const SizedBox(width: 6),
               _GlassIconButton(
                 tooltip: '放大歌词',
                 size: 32,
-                onPressed: () => _setLyricScale(_lyricScale + 0.1),
+                onPressed: _lyricScale < _maxLyricScale
+                    ? () => _setLyricScale(_lyricScale + 0.1)
+                    : null,
                 icon: Icons.text_increase_rounded,
               ),
               if (canToggleMode) ...[
@@ -1445,6 +1475,7 @@ class _TopBar extends StatelessWidget {
           isGrid: true,
           onTap: () => showSleepTimerSheet(context: context, player: player),
         ),
+        _addPlayingSongAction(context, auth, song),
 
         if (player.isDesktopLyricsSupported) ...[
           SongSheetAction(
@@ -1494,13 +1525,6 @@ class _TopBar extends StatelessWidget {
             subtitle: '热门 / 最新、楼层回复',
             onTap: () => openCommentPage(context, song),
           ),
-        if (song.source == SongSource.kugou)
-          SongSheetAction(
-            icon: Icons.playlist_add_rounded,
-            title: '添加到歌单',
-            onTap: () =>
-                showAddToPlaylistSheet(context: context, auth: auth, song: song),
-          ),
       ],
     );
   }
@@ -1519,6 +1543,7 @@ class _PosterPlayerPage extends StatefulWidget {
     required this.player,
     required this.song,
     required this.onQueue,
+    required this.onOpenLyrics,
     this.isPageVisible = true,
     this.isWatch = false,
   });
@@ -1526,6 +1551,7 @@ class _PosterPlayerPage extends StatefulWidget {
   final PlayerController player;
   final Song song;
   final VoidCallback onQueue;
+  final VoidCallback onOpenLyrics;
   final bool isPageVisible;
 
   /// 手表等极小屏：整页改为纵向滚动，控件尺寸同时压缩。
@@ -1646,6 +1672,7 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
                 SizedBox(height: compact ? 14 : 26),
                 _PosterLyricPreview(
                   player: widget.player,
+                  onTap: widget.onOpenLyrics,
                   isPageVisible: widget.isPageVisible,
                 ),
                 if (!compact) const SizedBox(height: 4),
@@ -1695,6 +1722,7 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
           const SizedBox(height: 4),
           _PosterLyricPreview(
             player: widget.player,
+            onTap: widget.onOpenLyrics,
             isPageVisible: widget.isPageVisible,
             compact: true,
           ),
@@ -1735,11 +1763,13 @@ int _activeLyricIndexFor(List<LyricLine> lyrics, Duration position) {
 class _PosterLyricPreview extends StatefulWidget {
   const _PosterLyricPreview({
     required this.player,
+    required this.onTap,
     this.isPageVisible = true,
     this.compact = false,
   });
 
   final PlayerController player;
+  final VoidCallback onTap;
   final bool isPageVisible;
 
   /// 手表等极小屏：缩小行高与字号，减少占用的竖向空间。
@@ -1835,6 +1865,18 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
 
   @override
   Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '打开歌词页',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: _buildPreview(context),
+      ),
+    );
+  }
+
+  Widget _buildPreview(BuildContext context) {
     final lyrics = widget.player.lyrics;
     final compact = widget.compact;
     if (lyrics.isEmpty) {
@@ -2052,8 +2094,6 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
   late _LyricDisplayMode _displayMode;
   List<LyricLine> _lastLyrics = const [];
 
-  /// 歌词字体缩放倍率（持久化）。
-  static const _lyricScaleKey = 'settings.lyric_scale';
   double _lyricScale = 1.0;
   bool _showBottomControls = true;
 
@@ -2098,12 +2138,13 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
   Future<void> _loadLyricScale() async {
     final prefs = await SharedPreferences.getInstance();
     if (mounted) {
-      setState(() => _lyricScale = prefs.getDouble(_lyricScaleKey) ?? 1.0);
+      final scale = prefs.getDouble(_lyricScaleKey) ?? 1.0;
+      setState(() => _lyricScale = _lyricScaleStep(scale));
     }
   }
 
   Future<void> _setLyricScale(double scale) async {
-    final clamped = scale.clamp(0.7, 1.6);
+    final clamped = _lyricScaleStep(scale);
     setState(() => _lyricScale = clamped);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_lyricScaleKey, clamped);
@@ -2209,14 +2250,18 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
                     _GlassIconButton(
                       tooltip: '缩小歌词',
                       size: widget.isWatch ? 30 : null,
-                      onPressed: () => _setLyricScale(_lyricScale - 0.1),
+                      onPressed: _lyricScale > _minLyricScale
+                          ? () => _setLyricScale(_lyricScale - 0.1)
+                          : null,
                       icon: Icons.text_decrease_rounded,
                     ),
                     SizedBox(width: widget.isWatch ? 4 : 8),
                     _GlassIconButton(
                       tooltip: '放大歌词',
                       size: widget.isWatch ? 30 : null,
-                      onPressed: () => _setLyricScale(_lyricScale + 0.1),
+                      onPressed: _lyricScale < _maxLyricScale
+                          ? () => _setLyricScale(_lyricScale + 0.1)
+                          : null,
                       icon: Icons.text_increase_rounded,
                     ),
                     // 歌词页也放一个评论入口，避免必须滑回封面页才能看评论。
