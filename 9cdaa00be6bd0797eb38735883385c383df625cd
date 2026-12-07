@@ -1,0 +1,37 @@
+test/app_update_service_test.dart
+  ae1b112cb0c21430 1-56
+pubspec.yaml
+  ae1b112cb0c21430 4
+lib/config/app_config.dart
+  ae1b112cb0c21430 8,10-11
+lib/models/app_version.dart
+  ae1b112cb0c21430 35,37-45,63-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "9cdaa00be6bd0797eb38735883385c383df625cd",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 221,
+      "total_deletions": 30,
+      "accepted_lines": 926,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/6c690c5dcc19104d1f225f1e19de2b0954f3b669da923a43d8093be6cba37dee",
+      "token_usage": {
+        "input_tokens": 510958,
+        "output_tokens": 152529,
+        "cache_read_tokens": 74202752,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
