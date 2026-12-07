@@ -1,0 +1,31 @@
+macos/Runner/Info.plist
+  ae1b112cb0c21430 25-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "e7be0798f8daf8e1d2818964828b71016322f7b8",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 17,
+      "total_deletions": 0,
+      "accepted_lines": 17,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/80d5217f56f3b2c93eb092fcffc9b0a77e918347e3cfefd3ab56c46141510f5c",
+      "token_usage": {
+        "input_tokens": 944125,
+        "output_tokens": 232003,
+        "cache_read_tokens": 123320064,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
