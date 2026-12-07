@@ -1,0 +1,35 @@
+test/phone_registration_guide_test.dart
+  ae1b112cb0c21430 1-182
+lib/services/music_api.dart
+  ae1b112cb0c21430 46-48,51,60-66,82,95-142
+lib/ui/pages/login_page.dart
+  ae1b112cb0c21430 7,149-161,163,183-184,211,238-239,272-273,534-639
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "c5b6cb8a5d4e36d5bab0728c466f8d1e031783a9",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 354,
+      "total_deletions": 23,
+      "accepted_lines": 336,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/b92f7bb862dfb0723044206aa377ffa1841473087e411bb7110e681ebb1d0d8b",
+      "token_usage": {
+        "input_tokens": 880607,
+        "output_tokens": 207227,
+        "cache_read_tokens": 105742848,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
