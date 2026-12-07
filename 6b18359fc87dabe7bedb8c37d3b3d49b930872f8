@@ -1,0 +1,51 @@
+lib/services/music_audio_handler.dart
+  ae1b112cb0c21430 87-98,100-103,107-108,110-111,115,117-120,123-124,126-133,137,144-149,169,195,207,265,391-392,395,406-409,412-420,424-431,438-441
+android/app/src/main/kotlin/com/hoilai/mm/music/MainActivity.kt
+  ae1b112cb0c21430 23,139-148
+android/app/src/main/res/drawable/ic_media_desktop_lyrics_off.xml
+  ae1b112cb0c21430 1-11
+android/app/src/main/AndroidManifest.xml
+  ae1b112cb0c21430 69-71
+lib/main.dart
+  ae1b112cb0c21430 28,109,116-128,140-141,143,147,153-182,184,259
+android/audio-service-notification.gradle.kts
+  ae1b112cb0c21430 1-89
+test/desktop_lyrics_test.dart
+  ae1b112cb0c21430 1,6,13-14,17-18,57-60,165-257
+lib/controllers/player_controller.dart
+  ae1b112cb0c21430 485,2114-2126,2128-2135,2138-2140
+android/app/src/main/res/raw/keep.xml
+  ae1b112cb0c21430 2,4
+android/build.gradle.kts
+  ae1b112cb0c21430 30-32
+android/app/src/main/res/drawable/ic_media_desktop_lyrics_on.xml
+  ae1b112cb0c21430 1-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "6b18359fc87dabe7bedb8c37d3b3d49b930872f8",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 440,
+      "total_deletions": 71,
+      "accepted_lines": 323,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/c283b32ba903e8b7c1dcdffac3b326f13e8f27d2e4877f8b8e600f55d76b6b64",
+      "token_usage": {
+        "input_tokens": 1325606,
+        "output_tokens": 273005,
+        "cache_read_tokens": 142820224,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
