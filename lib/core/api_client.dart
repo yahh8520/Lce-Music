@@ -55,6 +55,7 @@ class ApiClient {
     String path, {
     Map<String, Object?> query = const {},
     Map<String, Object?>? body,
+    bool unwrap = true,
   }) {
     return _sendWithRetry(
       () => _client.post(
@@ -62,6 +63,7 @@ class ApiClient {
         headers: _headers,
         body: body == null ? null : jsonEncode(body),
       ),
+      unwrap: unwrap,
     );
   }
 

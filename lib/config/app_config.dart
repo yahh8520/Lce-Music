@@ -5,10 +5,10 @@ class AppConfig {
 
   static const appName = 'Lce Music';
   static const logoAsset = 'lib/assets/logo.png';
-  static const appVersion = '4.0.0';
+  static const appVersion = '4.1.0';
 
   /// 旧更新记录未提供有效版本名时，用于比较接口的版本编码。
-  static const appVersionCode = '400';
+  static const appVersionCode = '410';
 
   static const _defaultApiBaseUrl = 'https://music.api.hoilai.cn';
   static const _customBaseUrlKey = 'settings.custom_api_base_url';

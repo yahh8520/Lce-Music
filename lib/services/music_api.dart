@@ -9,10 +9,13 @@ import '../models/app_version.dart';
 import '../models/music_models.dart';
 import 'qq_playlist_service.dart';
 
+/// 手机号接口已明确返回账号不存在，可引导用户前往酷狗注册。
+class PhoneAccountNotFoundException implements Exception {
+  const PhoneAccountNotFoundException();
+}
+
 class MusicApi {
   MusicApi(this._client);
-
-  static const _registerHint = '若没有账号请先在酷狗音乐概念版App注册';
 
   final ApiClient _client;
 
@@ -40,11 +43,12 @@ class MusicApi {
   }
 
   Future<void> sendLoginCode(String mobile) async {
-    final json = asMap(
-      await _client.post('/captcha/sent', query: {'mobile': mobile}),
+    final json = await _postPhoneAuth(
+      '/captcha/sent',
+      query: {'mobile': mobile},
     );
     if (!_isSuccess(json)) {
-      throw ApiException('发送验证码失败，$_registerHint${_failureSuffix(json)}');
+      throw ApiException('发送验证码失败${_phoneAuthFailureSuffix(json)}');
     }
   }
 
@@ -53,15 +57,13 @@ class MusicApi {
     required String code,
     String? userId,
   }) async {
-    final json = asMap(
-      await _client.post(
-        '/login/cellphone',
-        body: {
-          'mobile': mobile,
-          'code': code,
-          if (userId != null && userId.isNotEmpty) 'userId': userId,
-        },
-      ),
+    final json = await _postPhoneAuth(
+      '/login/cellphone',
+      body: {
+        'mobile': mobile,
+        'code': code,
+        if (userId != null && userId.isNotEmpty) 'userId': userId,
+      },
     );
     if (_requiresUserSelection(json)) {
       final accounts = asList(json['accounts'])
@@ -77,7 +79,7 @@ class MusicApi {
       );
     }
     if (!_isSuccess(json)) {
-      throw ApiException('登录失败，$_registerHint${_failureSuffix(json)}');
+      throw ApiException('登录失败${_phoneAuthFailureSuffix(json)}');
     }
     final session = LoginSession.fromJson(json);
     return PhoneLoginResult.success(
@@ -88,6 +90,70 @@ class MusicApi {
         sessionId: _client.sessionId,
       ),
     );
+  }
+
+  Future<Map<String, dynamic>> _postPhoneAuth(
+    String path, {
+    Map<String, Object?> query = const {},
+    Map<String, Object?>? body,
+  }) async {
+    final Object? response;
+    try {
+      // 某些失败响应把账号状态放在外层、提示放在 data 字符串中。
+      response = await _client.post(
+        path,
+        query: query,
+        body: body,
+        unwrap: false,
+      );
+    } on ApiException catch (error) {
+      if (_isPhoneAccountNotFound(error.message)) {
+        throw const PhoneAccountNotFoundException();
+      }
+      rethrow;
+    }
+
+    if (_isPhoneAccountNotFound(response)) {
+      throw const PhoneAccountNotFoundException();
+    }
+    final data = unwrapData(response);
+    return asMap(data is Map ? data : response);
+  }
+
+  bool _isPhoneAccountNotFound(Object? response) {
+    if (response is String) {
+      try {
+        response = jsonDecode(response);
+      } on FormatException {
+        return false;
+      }
+    }
+    final envelope = asMap(response);
+    // 34182 也可能用于验证码失效，仅根据明确的业务提示引导注册。
+    const missingAccountMessages = {
+      '该账号不存在',
+      '账号不存在',
+      '该手机号未注册',
+      '手机号未注册',
+    };
+    const messageFields = ['data', 'message', 'msg', 'errmsg', 'error', 'error_msg'];
+    for (final result in [envelope, asMap(envelope['data'])]) {
+      if (_isSuccess(result)) continue;
+      for (final field in messageFields) {
+        final value = result[field];
+        if (value is String && missingAccountMessages.contains(value.trim())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  String _phoneAuthFailureSuffix(Map<String, dynamic> json) {
+    final data = json['data'];
+    return data is String && data.trim().isNotEmpty
+        ? '：${data.trim()}'
+        : _failureSuffix(json);
   }
 
   Future<LoginSession> refreshToken({LoginSession? current}) async {

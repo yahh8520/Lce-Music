@@ -846,6 +846,8 @@ class AuthController extends ChangeNotifier {
     try {
       await action();
       errorMessage = null;
+    } on PhoneAccountNotFoundException {
+      rethrow;
     } catch (error) {
       errorMessage = _errorText(error);
     } finally {
