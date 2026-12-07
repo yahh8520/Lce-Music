@@ -78,8 +78,6 @@ class KaraokeTextView @JvmOverloads constructor(
             }
         }
 
-    var maxLines: Int = 2
-
     init {
         val px = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP, textSizeSp, resources.displayMetrics
@@ -108,8 +106,7 @@ class KaraokeTextView @JvmOverloads constructor(
         }
 
         val lineHeight = basePaint.fontMetrics.let { it.bottom - it.top + it.leading }
-        val textHeight = (lineHeight * maxLines.coerceAtLeast(1))
-        val height = (textHeight + paddingTop + paddingBottom).toInt()
+        val height = (lineHeight + paddingTop + paddingBottom).toInt()
 
         setMeasuredDimension(width, height)
     }
@@ -118,16 +115,17 @@ class KaraokeTextView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (text.isEmpty()) return
 
-        val x = paddingLeft.toFloat()
+        val textWidth = basePaint.measureText(text)
+        val contentWidth = width - paddingLeft - paddingRight
+        val x = paddingLeft + ((contentWidth - textWidth) / 2f).coerceAtLeast(0f)
         val y = paddingTop - basePaint.fontMetrics.top
 
         // Draw base (dim) text
         canvas.drawText(text, x, y, basePaint)
 
-        // Draw active (bright) text clipped to progress
+        // 高亮裁剪从居中后的文字起点开始。
         if (progress > 0f) {
-            val totalWidth = basePaint.measureText(text)
-            val clipWidth = totalWidth * progress
+            val clipWidth = textWidth * progress
             clipRect.set(
                 x,
                 0f,

@@ -12,7 +12,12 @@ import '../models/music_models.dart';
 class MusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   MusicAudioHandler({AudioPlayer? player})
-    : audioPlayer = player ?? AudioPlayer(handleInterruptions: false) {
+    : audioPlayer =
+          player ??
+          AudioPlayer(
+            handleInterruptions: false,
+            handleAudioSessionActivation: !_isAndroid,
+          ) {
     // 注意：不能使用 .map(...).pipe(playbackState)。pipe 内部是常驻
     // addStream，期间任何外部 playbackState.add()（如 refreshMediaControls）
     // 都会抛 "Bad state: You cannot add items while items are being added
@@ -25,11 +30,13 @@ class MusicAudioHandler extends BaseAudioHandler
   // Interruption and disconnect policy belongs to PlayerController. Letting
   // just_audio resume independently can bypass a user pause or disconnect.
   final AudioPlayer audioPlayer;
+  static bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<void> Function()? _onNext;
   Future<void> Function()? _onPrevious;
   void Function()? _onPause;
-  void Function()? _onPlay;
+  Future<void> Function()? _onPlay;
   int _queueIndex = 0;
   Song? _currentSong;
   Song? _sourceSong;
@@ -62,7 +69,7 @@ class MusicAudioHandler extends BaseAudioHandler
     required Future<void> Function() onNext,
     required Future<void> Function() onPrevious,
     void Function()? onPause,
-    void Function()? onPlay,
+    Future<void> Function()? onPlay,
   }) {
     _onNext = onNext;
     _onPrevious = onPrevious;
@@ -77,77 +84,76 @@ class MusicAudioHandler extends BaseAudioHandler
     _onPlay = null;
   }
 
-  /// 当前歌曲是否已收藏（null 表示未接入收藏能力）。
-  ///
-  /// 由应用层注入，读 [AuthController] 的实时状态；
-  /// 系统媒体通知（锁屏/状态栏）中的收藏按钮用它渲染图标。
-  bool Function()? _isFavoriteProvider;
-
-  /// 系统媒体通知收藏按钮被点击时的回调（由应用层注入）。
-  Future<void> Function()? _onFavorite;
-
-  /// 自定义动作名：系统媒体通知收藏按钮触发后经插件转发到 [customAction]。
+  bool? Function(Song)? _favoriteState;
+  Future<void> Function(Song)? _onFavorite;
+  bool Function()? _isDesktopLyricsEnabled;
+  Future<void> Function()? _onDesktopLyrics;
   static const _favoriteActionName = 'toggleFavorite';
+  static const _desktopLyricsActionName = 'toggleDesktopLyrics';
+  static const _mediaIdKey = 'mediaId';
+  ({String? favoriteId, bool? liked, bool? desktopLyrics}) _lastControlState = (
+    favoriteId: null,
+    liked: null,
+    desktopLyrics: null,
+  );
 
-  /// 注入收藏能力并立即刷新系统媒体通知。
-  void attachFavoriteControl({
-    required bool Function() isFavorite,
-    required Future<void> Function() onToggle,
+  /// 将系统按钮接到应用内的收藏和桌面歌词设置。
+  void attachNotificationControls({
+    required bool? Function(Song) favoriteState,
+    required Future<void> Function(Song) onToggleFavorite,
+    bool Function()? isDesktopLyricsEnabled,
+    Future<void> Function()? onToggleDesktopLyrics,
   }) {
-    _isFavoriteProvider = isFavorite;
-    _onFavorite = onToggle;
+    _favoriteState = favoriteState;
+    _onFavorite = onToggleFavorite;
+    _isDesktopLyricsEnabled = isDesktopLyricsEnabled;
+    _onDesktopLyrics = onToggleDesktopLyrics;
     refreshMediaControls();
   }
 
-  /// 解除收藏能力接入（应用退出时调用）。
-  void detachFavoriteControl() {
-    _isFavoriteProvider = null;
+  void detachNotificationControls() {
+    _favoriteState = null;
     _onFavorite = null;
+    _isDesktopLyricsEnabled = null;
+    _onDesktopLyrics = null;
     refreshMediaControls();
   }
 
-  /// 上次推送到系统媒体通知的收藏签名（歌曲 hash + 是否已收藏）。
-  String? _lastFavoriteSignature;
-
-  /// 收藏/登录/切歌等外部状态变化后刷新系统媒体通知上的控件图标。
-  ///
-  /// 仅当收藏签名（歌曲 + 喜欢状态）变化时才推送，避免登录态等高频 notify
-  /// 触发无意义的 MediaSession/通知重建。歌曲切换本身由
-  /// playbackEventStream 的 listen 自动重建。
+  /// 播放器会高频通知进度变化，只有按钮状态变更时才额外刷新媒体通知。
   void refreshMediaControls() {
-    if (_isFavoriteProvider == null) return;
-    final song = _currentSong;
-    final signature =
-        '${song?.hash ?? ''}|${song != null && _isFavoriteProvider!()}';
-    if (signature == _lastFavoriteSignature) return;
-    _lastFavoriteSignature = signature;
-    playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+    final state = _notificationControlState();
+    if (state != _lastControlState) {
+      playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+    }
   }
 
-  /// 系统媒体通知中的收藏控件：仅酷狗音源注入后可见。
-  MediaControl? _buildFavoriteControl() {
-    final provider = _isFavoriteProvider;
-    if (provider == null) return null;
+  ({String? favoriteId, bool? liked, bool? desktopLyrics})
+  _notificationControlState() {
     final song = _currentSong;
-    if (song == null) return null;
-    final liked = provider();
-    return MediaControl.custom(
-      androidIcon: liked
-          ? 'drawable/ic_media_favorite_on'
-          : 'drawable/ic_media_favorite_off',
-      label: liked ? '取消收藏' : '收藏',
-      name: _favoriteActionName,
+    if (song == null) {
+      return (favoriteId: null, liked: null, desktopLyrics: null);
+    }
+    final liked = _favoriteState?.call(song);
+    return (
+      favoriteId: liked == null ? null : _mediaIdFor(song),
+      liked: liked,
+      desktopLyrics: _isDesktopLyricsEnabled?.call(),
     );
   }
 
-  /// 系统媒体通知自定义动作入口（收藏按钮经由 audio_service 转发到此）。
+  /// 校验收藏动作绑定的歌曲，避免切歌时误操作新歌。
   @override
   Future<dynamic> customAction(
     String name, [
     Map<String, dynamic>? extras,
   ]) async {
     if (name == _favoriteActionName) {
-      await _onFavorite?.call();
+      final song = _currentSong;
+      if (song != null && extras?[_mediaIdKey] == _mediaIdFor(song)) {
+        await _onFavorite?.call(song);
+      }
+    } else if (name == _desktopLyricsActionName && _currentSong != null) {
+      await _onDesktopLyrics?.call();
     }
     return null;
   }
@@ -167,6 +173,7 @@ class MusicAudioHandler extends BaseAudioHandler
       queue.add(items);
     }
     mediaItem.add(currentItem);
+    refreshMediaControls();
     if (url.startsWith('http://') || url.startsWith('https://')) {
       await audioPlayer.setUrl(url);
     } else {
@@ -192,9 +199,7 @@ class MusicAudioHandler extends BaseAudioHandler
     queue.add(queueSongs.map(_mediaItemFor).toList(growable: false));
     if (currentSong != null) {
       final previous = mediaItem.value;
-      final sameSong =
-          previous?.id ==
-          (currentSong.hash.isEmpty ? currentSong.id : currentSong.hash);
+      final sameSong = previous?.id == _mediaIdFor(currentSong);
       final extras = previous?.extras;
       if (sameSong && extras?.containsKey('currentLyric') == true) {
         updateLyricMetadata(
@@ -206,6 +211,7 @@ class MusicAudioHandler extends BaseAudioHandler
       } else {
         mediaItem.add(_mediaItemFor(currentSong));
       }
+      refreshMediaControls();
     }
   }
 
@@ -263,7 +269,7 @@ class MusicAudioHandler extends BaseAudioHandler
         : song.title;
 
     final updated = MediaItem(
-      id: song.hash.isEmpty ? song.id : song.hash,
+      id: _mediaIdFor(song),
       album: song.albumName,
       title: title,
       artist: song.artist,
@@ -278,14 +284,18 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play({bool userInitiated = true}) async {
-    if (userInitiated) _onPlay?.call();
+    // 通知和锁屏的播放命令走与应用内相同的焦点检查及恢复逻辑。
+    final onPlay = _onPlay;
+    if (userInitiated && onPlay != null) {
+      await onPlay();
+      return;
+    }
     final sessionId = ++_playSessionId;
     Object? lastError;
 
-    final isMobileOrMac =
+    final isApplePlatform =
         !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS ||
+        (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS);
 
     // iOS 首次设置音源后，just_audio 可能短暂发出 playing=true，
@@ -299,7 +309,7 @@ class MusicAudioHandler extends BaseAudioHandler
           '[Lce Music][playback] start-attempt=${attempt + 1} '
           'state=${audioPlayer.processingState.name}',
         );
-        if (isMobileOrMac) {
+        if (isApplePlatform) {
           try {
             final session = await AudioSession.instance;
             await session.setActive(true);
@@ -389,9 +399,11 @@ class MusicAudioHandler extends BaseAudioHandler
     await audioPlayer.dispose();
   }
 
+  String _mediaIdFor(Song song) => song.hash.isEmpty ? song.id : song.hash;
+
   MediaItem _mediaItemFor(Song song) {
     return MediaItem(
-      id: song.hash.isEmpty ? song.id : song.hash,
+      id: _mediaIdFor(song),
       album: song.albumName,
       title: song.title,
       artist: song.artist,
@@ -402,22 +414,42 @@ class MusicAudioHandler extends BaseAudioHandler
   }
 
   PlaybackState _playbackStateForEvent(PlaybackEvent event) {
-    // 收藏控件固定追加在末尾：androidCompactActionIndices 指向 0-2 的
-    // 标准（上一首/播放/下一首）控件，无论是否插入收藏都不受影响。
-    final favoriteControl = _buildFavoriteControl();
+    final state = _notificationControlState();
+    _lastControlState = state;
+    final liked = state.liked;
+    final desktopLyrics = state.desktopLyrics;
     return PlaybackState(
       controls: [
+        if (liked != null)
+          MediaControl.custom(
+            androidIcon: liked
+                ? 'drawable/ic_media_favorite_on'
+                : 'drawable/ic_media_favorite_off',
+            label: liked ? '从我喜欢移除' : '添加到我喜欢',
+            name: _favoriteActionName,
+            extras: {_mediaIdKey: state.favoriteId},
+          ),
         MediaControl.skipToPrevious,
         if (audioPlayer.playing) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
-        if (favoriteControl != null) favoriteControl,
+        if (desktopLyrics != null)
+          MediaControl.custom(
+            androidIcon: desktopLyrics
+                ? 'drawable/ic_media_desktop_lyrics_on'
+                : 'drawable/ic_media_desktop_lyrics_off',
+            label: desktopLyrics ? '关闭桌面歌词' : '开启桌面歌词',
+            name: _desktopLyricsActionName,
+          ),
       ],
       systemActions: const {
         MediaAction.seek,
         MediaAction.seekBackward,
         MediaAction.seekForward,
       },
-      androidCompactActionIndices: const [0, 1, 2],
+      // 折叠卡片保留上一首、播放/暂停和下一首。
+      androidCompactActionIndices: liked == null
+          ? const [0, 1, 2]
+          : const [1, 2, 3],
       processingState: const {
         ProcessingState.idle: AudioProcessingState.idle,
         ProcessingState.loading: AudioProcessingState.loading,

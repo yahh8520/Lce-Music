@@ -76,6 +76,20 @@ class _DesktopLyricsSettingsPageState
                 onChanged: (v) => _update((s) => s.copyWith(fontSize: v)),
               ),
               _SettingsDivider(),
+              _SliderTile(
+                icon: Icons.format_list_bulleted_rounded,
+                iconColor: colorScheme.primary,
+                title: '显示行数',
+                value: _settings.displayLines.toDouble(),
+                min: DesktopLyricsSettings.minDisplayLines.toDouble(),
+                max: DesktopLyricsSettings.maxDisplayLines.toDouble(),
+                divisions: DesktopLyricsSettings.maxDisplayLines -
+                    DesktopLyricsSettings.minDisplayLines,
+                label: '${_settings.displayLines} 行',
+                onChanged: (value) =>
+                    _update((s) => s.copyWith(displayLines: value.round())),
+              ),
+              _SettingsDivider(),
               _ColorPickerTile(
                 title: '歌词颜色',
                 currentColor: Color(_settings.textColor),
@@ -208,6 +222,7 @@ class _SliderTile extends StatelessWidget {
     required this.max,
     required this.label,
     required this.onChanged,
+    this.divisions,
   });
 
   final IconData icon;
@@ -218,6 +233,7 @@ class _SliderTile extends StatelessWidget {
   final double max;
   final String label;
   final ValueChanged<double> onChanged;
+  final int? divisions;
 
   @override
   Widget build(BuildContext context) {
@@ -253,6 +269,7 @@ class _SliderTile extends StatelessWidget {
             value: value.clamp(min, max),
             min: min,
             max: max,
+            divisions: divisions,
             onChanged: onChanged,
           ),
         ],

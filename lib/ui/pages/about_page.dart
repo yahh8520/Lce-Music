@@ -6,19 +6,17 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
 import '../../services/app_update_service.dart';
-import '../../services/music_api.dart';
 import '../widgets/app_update_widgets.dart';
 import '../widgets/toast.dart';
 import '../adaptive_layout.dart';
 
 class AboutPage extends StatefulWidget {
-  const AboutPage({super.key, required this.api});
+  const AboutPage({super.key});
 
-  static final Uri _repositoryUri = Uri.parse(
-    'https://github.com/yahh8520/Lce-Music',
+  static final Uri _repositoryUri = Uri.https(
+    'github.com',
+    '/${AppConfig.githubRepository}',
   );
-
-  final MusicApi api;
 
   @override
   State<AboutPage> createState() => _AboutPageState();
@@ -112,7 +110,6 @@ class _AboutPageState extends State<AboutPage> {
                               ? FilledButton.icon(
                                   onPressed: () => checkAppUpdateManually(
                                     context: context,
-                                    api: widget.api,
                                   ),
                                   icon: const Icon(
                                     Icons.system_update_alt_rounded,
@@ -152,7 +149,7 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                     _InfoLinkRow(
                       label: 'GitHub',
-                      value: 'yahh8520/Lce-Music',
+                      value: AppConfig.githubRepository,
                       onTap: () => _openRepository(context),
                     ),
                   ],

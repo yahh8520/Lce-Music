@@ -20,6 +20,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.DynamicsProcessing
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -131,6 +132,20 @@ class MainActivity : AudioServiceActivity() {
                 when (call.method) {
                     "isAutomotive" -> result.success(isAutomotiveDevice())
                     "getAndroidSdkInt" -> result.success(Build.VERSION.SDK_INT)
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kgka_music_hl/media_controls")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showFeedback" -> {
+                        val message = call.arguments as? String
+                        if (!message.isNullOrBlank()) {
+                            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -287,12 +302,12 @@ class MainActivity : AudioServiceActivity() {
                         }
                         val title = call.argument<String>("title") ?: ""
                         val artist = call.argument<String>("artist") ?: ""
+                        val preview = call.argument<Boolean>("preview") ?: false
                         val intent = Intent(this, LyricsOverlayService::class.java).apply {
                             action = LyricsOverlayService.ACTION_UPDATE_LYRICS
                             putExtra(LyricsOverlayService.EXTRA_TITLE, title)
                             putExtra(LyricsOverlayService.EXTRA_ARTIST, artist)
-                            putExtra(LyricsOverlayService.EXTRA_CURRENT_LYRIC, "")
-                            putExtra(LyricsOverlayService.EXTRA_NEXT_LYRIC, "")
+                            putExtra(LyricsOverlayService.EXTRA_PREVIEW, preview)
                         }
                         startService(intent)
                         result.success(null)
@@ -306,11 +321,14 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "updateLyrics" -> {
                         val current = call.argument<String>("current") ?: ""
-                        val next = call.argument<String>("next") ?: ""
+                        val upcoming = call.argument<List<String>>("upcoming").orEmpty()
                         val intent = Intent(this, LyricsOverlayService::class.java).apply {
                             action = LyricsOverlayService.ACTION_UPDATE_LYRICS
                             putExtra(LyricsOverlayService.EXTRA_CURRENT_LYRIC, current)
-                            putExtra(LyricsOverlayService.EXTRA_NEXT_LYRIC, next)
+                            putStringArrayListExtra(
+                                LyricsOverlayService.EXTRA_UPCOMING_LYRICS,
+                                ArrayList(upcoming)
+                            )
                         }
                         startService(intent)
                         result.success(null)
@@ -350,6 +368,7 @@ class MainActivity : AudioServiceActivity() {
                         val backgroundColorLong =
                             (call.argument<Number>("backgroundColor"))?.toLong() ?: 0xFF1A1A2EL
                         val fontSize = call.argument<Double>("fontSize")?.toFloat() ?: 16f
+                        val displayLines = call.argument<Int>("displayLines")
                         val intent = Intent(this, LyricsOverlayService::class.java).apply {
                             action = LyricsOverlayService.ACTION_UPDATE_SETTINGS
                             putExtra(LyricsOverlayService.EXTRA_OPACITY, opacity)
@@ -358,6 +377,9 @@ class MainActivity : AudioServiceActivity() {
                             putExtra(LyricsOverlayService.EXTRA_TEXT_COLOR, textColorLong.toInt())
                             putExtra(LyricsOverlayService.EXTRA_BACKGROUND_COLOR, backgroundColorLong.toInt())
                             putExtra(LyricsOverlayService.EXTRA_FONT_SIZE, fontSize)
+                            if (displayLines != null) {
+                                putExtra(LyricsOverlayService.EXTRA_DISPLAY_LINES, displayLines)
+                            }
                         }
                         startService(intent)
                         result.success(null)

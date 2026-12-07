@@ -21,6 +21,22 @@ class _Session extends Fake implements AudioSession {
   final interruptions = StreamController<AudioInterruptionEvent>.broadcast();
   final noisy = StreamController<void>.broadcast();
   final devices = StreamController<Set<AudioDevice>>.broadcast();
+  final focusChanges = <bool>[];
+  bool focusGranted = true;
+
+  @override
+  Future<bool> setActive(
+    bool active, {
+    AVAudioSessionSetActiveOptions? avAudioSessionSetActiveOptions,
+    AndroidAudioFocusGainType? androidAudioFocusGainType,
+    AndroidAudioAttributes? androidAudioAttributes,
+    bool? androidWillPauseWhenDucked,
+    AudioSessionConfiguration fallbackConfiguration =
+        const AudioSessionConfiguration.music(),
+  }) async {
+    focusChanges.add(active);
+    return !active || focusGranted;
+  }
 
   @override
   Stream<AudioInterruptionEvent> get interruptionEventStream =>
@@ -105,7 +121,7 @@ class _Handler extends Fake implements MusicAudioHandler {
   @override
   final _Player audioPlayer = _Player();
   void Function()? _onPause;
-  void Function()? _onPlay;
+  Future<void> Function()? _onPlay;
   int automaticPlays = 0;
   Completer<void>? sourceLoad;
   Completer<void>? pendingSeek;
@@ -136,7 +152,7 @@ class _Handler extends Fake implements MusicAudioHandler {
     required Future<void> Function() onNext,
     required Future<void> Function() onPrevious,
     void Function()? onPause,
-    void Function()? onPlay,
+    Future<void> Function()? onPlay,
   }) {
     _onPause = onPause;
     _onPlay = onPlay;
@@ -162,10 +178,10 @@ class _Handler extends Fake implements MusicAudioHandler {
   @override
   Future<void> play({bool userInitiated = true}) async {
     if (userInitiated) {
-      _onPlay?.call();
-    } else {
-      automaticPlays++;
+      await _onPlay?.call();
+      return;
     }
+    automaticPlays++;
     audioPlayer.setPlaying(true);
     await pendingPlay?.future;
   }
@@ -352,6 +368,85 @@ void main() {
   });
 
   test(
+    'Android playback can restart after permanent focus loss without a gain event',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await Future<void>.delayed(Duration.zero);
+      handler.audioPlayer.setPlaying(true);
+      session.interrupt(true, AudioInterruptionType.unknown);
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.audioPlayer.playing, isFalse);
+
+      await player.play();
+      expect(handler.audioPlayer.playing, isTrue);
+      expect(handler.automaticPlays, 1);
+      expect(session.focusChanges, [true]);
+    },
+  );
+
+  test('Android notification Play renews temporarily lost focus', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await Future<void>.delayed(Duration.zero);
+    handler.audioPlayer.setPlaying(true);
+    session.interrupt(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(session.focusChanges, [false, true]);
+  });
+
+  test('Android playback retries a refused focus request', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    session.focusGranted = false;
+    await player.play();
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(session.focusChanges, [true, false]);
+
+    session.focusGranted = true;
+    await player.play();
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(session.focusChanges, [true, false, true]);
+  });
+
+  test(
+    'Android mixing releases focus and still pauses when headphones disconnect',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await player.play();
+      await player.setAudioInterruptionEnabled(false);
+      expect(session.focusChanges, [true, false]);
+      await handler.pause();
+      await handler.play();
+      expect(session.focusChanges, [true, false]);
+
+      session.interrupt(true, AudioInterruptionType.unknown);
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.audioPlayer.playing, isTrue);
+
+      final headphones = AudioDevice(
+        id: 'headphones',
+        name: 'Headphones',
+        isInput: false,
+        isOutput: true,
+        // ignore: experimental_member_use
+        type: AudioDeviceType.wiredHeadphones,
+      );
+      session.devices.add({headphones});
+      await Future<void>.delayed(Duration.zero);
+      session.devices.add({});
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.audioPlayer.playing, isFalse);
+
+      await player.play();
+      await player.setAudioInterruptionEnabled(true);
+      expect(handler.audioPlayer.playing, isTrue);
+      expect(session.focusChanges, [true, false, true]);
+    },
+  );
+
+  test(
     'disconnect during a call prevents resuming through the speaker',
     () async {
       await Future<void>.delayed(Duration.zero);
@@ -421,7 +516,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(const Duration(seconds: 1));
       expect(handler.audioPlayer.playing, isTrue);
-      expect(handler.automaticPlays, 1);
+      expect(handler.automaticPlays, 2);
     },
   );
 
