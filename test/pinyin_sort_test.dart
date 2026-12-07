@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/core/pinyin_utils.dart';
+import 'package:lce_music/core/pinyin_utils.dart';
 
 void main() {
   test('Pinyin sorting for artists', () {

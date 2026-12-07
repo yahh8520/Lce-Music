@@ -1,6 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/theme_controller.dart';
+import 'package:lce_music/controllers/theme_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/core/shuffle_cycle.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
+import 'package:lce_music/core/shuffle_cycle.dart';
+import 'package:lce_music/services/music_api.dart';
 
 void main() {
   test('markPlayed is safe before reset and after clear', () {

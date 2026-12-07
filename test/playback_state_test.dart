@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/player_controller.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
+import 'package:lce_music/controllers/player_controller.dart';
+import 'package:lce_music/models/music_models.dart';
 
 void main() {
   group('Song 缓存往返', () {

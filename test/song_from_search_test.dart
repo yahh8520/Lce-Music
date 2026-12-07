@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
+import 'package:lce_music/models/music_models.dart';
 
 void main() {
   /// 构造酷狗 /search 形态的标准歌曲数据。

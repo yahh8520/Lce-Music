@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/audio_file_format.dart';
-import 'package:kgka_music_hl/services/download_metadata_writer.dart';
-import 'package:kgka_music_hl/services/download_service.dart';
-import 'package:kgka_music_hl/services/id3_tag_writer.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/audio_file_format.dart';
+import 'package:lce_music/services/download_metadata_writer.dart';
+import 'package:lce_music/services/download_service.dart';
+import 'package:lce_music/services/id3_tag_writer.dart';
 
 const song = Song(
   id: 'test',

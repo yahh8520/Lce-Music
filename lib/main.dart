@@ -38,7 +38,7 @@ Future<void> main() async {
     builder: MusicAudioHandler.new,
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'kgka_music_hl.playback',
-      androidNotificationChannelName: 'KA Music 播放控制',
+      androidNotificationChannelName: '${AppConfig.appName} 播放控制',
       androidStopForegroundOnPause: false,
     ),
   );
@@ -51,7 +51,7 @@ Future<void> main() async {
   await SearchUiSettings.instance.init();
 
   runApp(
-    KaMusicApp(
+    LceMusicApp(
       client: client,
       api: api,
       audioHandler: audioHandler,
@@ -60,8 +60,8 @@ Future<void> main() async {
   );
 }
 
-class KaMusicApp extends StatefulWidget {
-  const KaMusicApp({
+class LceMusicApp extends StatefulWidget {
+  const LceMusicApp({
     super.key,
     required this.client,
     required this.api,
@@ -75,10 +75,10 @@ class KaMusicApp extends StatefulWidget {
   final ThemeController themeController;
 
   @override
-  State<KaMusicApp> createState() => _KaMusicAppState();
+  State<LceMusicApp> createState() => _LceMusicAppState();
 }
 
-class _KaMusicAppState extends State<KaMusicApp> with WidgetsBindingObserver {
+class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   late final ApiClient _client;
   late final MusicApi _api;
   late final CacheService _cacheService;

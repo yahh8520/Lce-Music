@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/services/log_service.dart';
+import 'package:lce_music/services/log_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,7 +55,7 @@ void main() {
     LogService.instance.record('Log before export', level: LogLevel.info);
     final text = await LogService.instance.exportLogsText();
 
-    expect(text, contains('KA Music Diagnostics Log (Full Logs)'));
+    expect(text, contains('Lce Music Diagnostics Log (Full Logs)'));
     expect(text, contains('Log before export'));
   });
 
@@ -79,13 +79,13 @@ void main() {
       );
 
       expect(filePath, isNotNull);
-      expect(filePath, contains('ka_music_full_log'));
+      expect(filePath, contains('lce_music_full_log'));
       final file = File(filePath!);
       expect(file.existsSync(), isTrue);
 
       final content = await file.readAsString();
       expect(content, contains('File export log entry'));
-      expect(content, contains('KA Music Diagnostics Log (Full Logs)'));
+      expect(content, contains('Lce Music Diagnostics Log (Full Logs)'));
     } finally {
       if (exportDir.existsSync()) {
         exportDir.deleteSync(recursive: true);
@@ -102,7 +102,7 @@ void main() {
       );
 
       expect(filePath, isNotNull);
-      expect(filePath, contains('ka_music_filtered_log'));
+      expect(filePath, contains('lce_music_filtered_log'));
       final file = File(filePath!);
       expect(file.existsSync(), isTrue);
 

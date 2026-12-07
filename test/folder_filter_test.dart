@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/core/folder_filter.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
+import 'package:lce_music/core/folder_filter.dart';
+import 'package:lce_music/models/music_models.dart';
 
 Song _localSong(String path) => Song(
       id: path,

@@ -85,7 +85,7 @@ class AudioEffectsService {
       }
       return EqualizerConfig.fromMap(result);
     } on PlatformException catch (error) {
-      debugPrint('[KA Music][audio-effects] Equalizer config failed: $error');
+      debugPrint('[Lce Music][audio-effects] Equalizer config failed: $error');
       return null;
     } on MissingPluginException {
       return null;
@@ -109,7 +109,7 @@ class AudioEffectsService {
       });
       return result ?? false;
     } on PlatformException catch (error) {
-      debugPrint('[KA Music][audio-effects] Equalizer failed: $error');
+      debugPrint('[Lce Music][audio-effects] Equalizer failed: $error');
       return false;
     } on MissingPluginException {
       return false;
@@ -134,7 +134,7 @@ class AudioEffectsService {
       });
       return result ?? false;
     } on PlatformException catch (error) {
-      debugPrint('[KA Music][audio-effects] BassBoost failed: $error');
+      debugPrint('[Lce Music][audio-effects] BassBoost failed: $error');
       return false;
     } on MissingPluginException {
       return false;
@@ -156,7 +156,7 @@ class AudioEffectsService {
       });
       return result ?? false;
     } on PlatformException catch (error) {
-      debugPrint('[KA Music][audio-effects] VolumeNormalization failed: $error');
+      debugPrint('[Lce Music][audio-effects] VolumeNormalization failed: $error');
       return false;
     } on MissingPluginException {
       return false;

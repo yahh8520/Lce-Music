@@ -27,7 +27,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # 拉取 Git LFS 内容（lib/assets/logo.png 是 LFS 跟踪，AppIcon 需要真实图片）
+          # 拉取 Flutter 图标及 iOS 的 AppIcon 资源。
           lfs: true
 
       - name: Setup Flutter
@@ -67,8 +67,14 @@ jobs:
       # 并补上“后台音频播放”权限（音乐类 App 必需）
       - name: Recreate iOS project
         run: |
+          icon_set=ios/Runner/Assets.xcassets/AppIcon.appiconset
+          test "$(head -c4 "$icon_set/Icon-App-1024x1024@1x.png")" = "$(printf '\x89PNG')"
+          cp -R "$icon_set" "$RUNNER_TEMP/LceMusic.appiconset"
           rm -rf ios/
-          flutter create --platforms=ios .
+          # 保留既有 Bundle ID，使重新构建的应用可以覆盖安装。
+          flutter create --platforms=ios --project-name kgka_music_hl --no-pub .
+          rm -rf "$icon_set"
+          mv "$RUNNER_TEMP/LceMusic.appiconset" "$icon_set"
           # Flutter 3.47.x 的 _missingDevelopmentTeam() 通过
           # buildSettings.containsKey('DEVELOPMENT_TEAM') 判断是否有 Team，
           # 而 flutter create 未指定 team 时该键根本不存在，会偶发误报
@@ -81,43 +87,9 @@ jobs:
           grep -c "DEVELOPMENT_TEAM = 0000000000" ios/Runner.xcodeproj/project.pbxproj
           /usr/libexec/PlistBuddy -c "Add UIBackgroundModes array" ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Add UIBackgroundModes:0 string audio" ios/Runner/Info.plist
-          # 应用显示名称改为「KA Music」（iOS 工程每次都会重建，故在此设置）
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName KA Music" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string KA Music" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleName KA Music" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleName string KA Music" ios/Runner/Info.plist
-
-      # 替换 AppIcon：用 lib/assets/logo.png（1024x1024）生成全部 iOS 图标尺寸。
-      # flutter create 重建工程后 AppIcon 是 Flutter 默认图标，这里用 sips（macOS
-      # 自带，无需额外依赖）从 logo 缩放生成并覆盖。
-      - name: Replace AppIcon with logo
-        run: |
-          LOGO=lib/assets/logo.png
-          DIR=ios/Runner/Assets.xcassets/AppIcon.appiconset
-          # 校验 logo 已由 LFS 拉取为真实图片（PNG 魔数）
-          if [ "$(head -c4 "$LOGO")" != "$(printf '\x89PNG')" ]; then
-            echo "❌ logo.png 不是真实 PNG（可能是 LFS pointer 未拉取）"
-            exit 1
-          fi
-          # 生成各尺寸（文件名必须与 Contents.json 一致）
-          gen() { # $1=文件名 $2=像素
-            sips -z "$2" "$2" "$LOGO" --out "$DIR/$1" >/dev/null
-            echo "  ✓ $1 ($2x$2)"
-          }
-          gen Icon-App-1024x1024@1x.png 1024
-          gen Icon-App-83.5x83.5@2x.png 167
-          gen Icon-App-76x76@2x.png 152
-          gen Icon-App-76x76@1x.png 76
-          gen Icon-App-60x60@3x.png 180
-          gen Icon-App-60x60@2x.png 120
-          gen Icon-App-40x40@3x.png 120
-          gen Icon-App-40x40@2x.png 80
-          gen Icon-App-40x40@1x.png 40
-          gen Icon-App-29x29@3x.png 87
-          gen Icon-App-29x29@2x.png 58
-          gen Icon-App-29x29@1x.png 29
-          gen Icon-App-20x20@3x.png 60
-          gen Icon-App-20x20@2x.png 40
-          gen Icon-App-20x20@1x.png 20
-          echo "✅ AppIcon 已替换为 logo"
+          # 应用显示名称改为「Lce Music」（iOS 工程每次都会重建，故在此设置）
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Lce Music" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Lce Music" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName Lce Music" ios/Runner/Info.plist || /usr/libexec/PlistBuddy -c "Add :CFBundleName string Lce Music" ios/Runner/Info.plist
 
       # 未签名打包：--no-codesign 跳过所有签名步骤，无需证书/描述文件
       # 显式关闭所有签名步骤，避免 Flutter 3.47.x 在缓存命中（复用已构建 Runner.app）时
@@ -134,17 +106,17 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -r kgka_music.ipa Payload
-          echo "✅ IPA created: $(du -h kgka_music.ipa | cut -f1)"
+          cp -R build/ios/iphoneos/Runner.app "Payload/Lce Music.app"
+          zip -r lce_music.ipa Payload
+          echo "✅ IPA created: $(du -h lce_music.ipa | cut -f1)"
           rm -rf Payload
 
       # 方式一：通过工作流产物 (Artifacts) 提供下载（每次分支推送都会生成）
       - name: Upload IPA as Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kgka-music-unsigned-ipa
-          path: kgka_music.ipa
+          name: lce-music-unsigned-ipa
+          path: lce_music.ipa
           retention-days: 30
 
       # 方式二：推送 v* 标签时，自动创建 GitHub Release 并附上 .ipa
@@ -152,9 +124,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: KA Music ${{ github.ref_name }}
+          name: Lce Music ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
-          files: kgka_music.ipa
+          files: lce_music.ipa
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
