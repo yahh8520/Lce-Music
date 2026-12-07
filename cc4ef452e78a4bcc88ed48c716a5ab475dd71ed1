@@ -1,0 +1,95 @@
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png
+  ae1b112cb0c21430 2-3
+web/icons/Icon-maskable-192.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png
+  ae1b112cb0c21430 2-3
+web/icons/Icon-maskable-512.png
+  ae1b112cb0c21430 2-3
+android/app/src/main/ic_launcher-playstore.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png
+  ae1b112cb0c21430 2-3
+web/icons/Icon-512.png
+  ae1b112cb0c21430 2-3
+android/app/src/main/AndroidManifest.xml
+  ae1b112cb0c21430 22-23
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png
+  ae1b112cb0c21430 2-3
+android/app/src/main/res/drawable/ic_launcher_background.xml
+  ae1b112cb0c21430 3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png
+  ae1b112cb0c21430 2-3
+lib/assets/logo.png
+  ae1b112cb0c21430 2-3
+web/icons/Icon-192.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png
+  ae1b112cb0c21430 2-3
+windows/runner/resources/app_icon.ico
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
+  ae1b112cb0c21430 2-3
+android/app/src/main/res/drawable-nodpi/ic_launcher_monochrome.png
+  ae1b112cb0c21430 2-3
+web/favicon.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png
+  ae1b112cb0c21430 2-3
+ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png
+  ae1b112cb0c21430 2-3
+macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png
+  ae1b112cb0c21430 2-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "cc4ef452e78a4bcc88ed48c716a5ab475dd71ed1",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 906,
+      "total_deletions": 1732,
+      "accepted_lines": 906,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/bc6cae3acbf0c11c5fd30cd207b74bf5bf9c90cbc9a271b03c9c5c00ebf2fb10",
+      "token_usage": {
+        "input_tokens": 901055,
+        "output_tokens": 220549,
+        "cache_read_tokens": 111961344,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
