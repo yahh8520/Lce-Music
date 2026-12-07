@@ -25,6 +25,7 @@ import '../widgets/import_playlist_sheet.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/now_playing_badge.dart';
 import '../widgets/song_action_sheets.dart';
+import '../widgets/song_selection_bar.dart';
 import '../widgets/toast.dart';
 import '../widgets/marquee_text.dart';
 import '../adaptive_layout.dart';
@@ -83,10 +84,10 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   String _searchQuery = '';
   _SongSortMode _sortMode = _SongSortMode.defaultOrder;
 
-  /// 多选模式（用于批量下载）。
+  /// 多选模式用于批量下载和添加到歌单。
   bool _selectionMode = false;
   final Set<String> _selectedHashes = {};
-  bool _batchDownloading = false;
+  bool _batchWorking = false;
 
   /// 自动定位当前播放歌曲相关状态。
   bool _autoLocateDone = false;
@@ -360,12 +361,12 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     setState(() {
       _selectionMode = true;
       _selectedHashes.clear();
-      _batchDownloading = false;
+      _batchWorking = false;
     });
   }
 
   void _exitSelectionMode() {
-    if (!_selectionMode) return;
+    if (!_selectionMode || _batchWorking) return;
     setState(() {
       _selectionMode = false;
       _selectedHashes.clear();
@@ -387,7 +388,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   /// 全选 / 取消全选（针对完整歌单）。
   Future<void> _toggleSelectAll() async {
     await _ensureAllSongsForSelection();
-    if (!mounted) return;
+    if (!mounted || !_selectionMode || _batchWorking) return;
     setState(() {
       if (_isAllSelected) {
         _selectedHashes.clear();
@@ -400,7 +401,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   /// 反选（针对完整歌单）。
   Future<void> _toggleInvertSelection() async {
     await _ensureAllSongsForSelection();
-    if (!mounted) return;
+    if (!mounted || !_selectionMode || _batchWorking) return;
     setState(() {
       for (final song in _songs) {
         if (!_selectedHashes.add(song.hash)) {
@@ -410,47 +411,40 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     });
   }
 
-  /// 把选中的歌曲批量加入下载队列。
-  Future<void> _downloadSelected() async {
-    final downloads = widget.player.downloadController;
-    if (downloads == null) {
-      Toast.error('下载功能不可用');
-      return;
-    }
-    if (_batchDownloading) return;
+  /// 锁定选中歌曲，避免批量操作尚未完成时重复提交。
+  Future<void> _runSelectionAction(
+    Future<bool> Function(List<Song>) action,
+  ) async {
+    if (_batchWorking || _selectedHashes.isEmpty) return;
     final selected = _songs
-        .where((s) => _selectedHashes.contains(s.hash))
+        .where((song) => _selectedHashes.contains(song.hash))
         .toList();
-    if (selected.isEmpty) {
-      Toast.info('请先选择歌曲');
-      return;
-    }
-
-    setState(() => _batchDownloading = true);
+    setState(() => _batchWorking = true);
+    var completed = false;
     try {
-      final result = await downloads.enqueueBatch(
-        selected,
-        widget.player.audioQuality,
-      );
-      final parts = <String>['已加入下载队列 ${result.enqueued} 首'];
-      if (result.skipped > 0) {
-        parts.add('已跳过 ${result.skipped} 首（已下载/下载中）');
-      }
-      if (result.failed > 0) {
-        parts.add('失败 ${result.failed} 首');
-      }
-      Toast.success(parts.join('，'));
-    } catch (_) {
-      Toast.error('加入下载队列失败');
+      completed = await action(selected);
     } finally {
       if (mounted) {
-        setState(() => _batchDownloading = false);
+        setState(() => _batchWorking = false);
+        if (completed) _exitSelectionMode();
       }
     }
-    if (mounted) {
-      _exitSelectionMode();
-    }
   }
+
+  Future<void> _downloadSelected() => _runSelectionAction(
+    (songs) => queueSongDownloadsWithFeedback(
+      player: widget.player,
+      songs: songs,
+    ),
+  );
+
+  Future<void> _addSelectedToPlaylist() => _runSelectionAction(
+    (songs) => showAddSongsToPlaylistSheet(
+      context: context,
+      auth: widget.auth,
+      songs: songs,
+    ),
+  );
 
   Future<void> _playAll() async {
     if (_isStartingPlayback) return;
@@ -1288,7 +1282,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                       actions: [
                         if (_selectionMode)
                           TextButton(
-                            onPressed: _exitSelectionMode,
+                            onPressed: _batchWorking ? null : _exitSelectionMode,
                             child: const Text('取消'),
                           )
                         else if (!_isSearching) ...[
@@ -1446,8 +1440,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                   canDelete: _canEdit,
                                   selectionMode: _selectionMode,
                                   selected: _selectedHashes.contains(song.hash),
-                                  onToggleSelect: () =>
-                                      _toggleSongSelection(song),
+                                  onToggleSelect: _batchWorking
+                                      ? null
+                                      : () => _toggleSongSelection(song),
                                   onTap: () => _playFromVisibleQueue(
                                     song,
                                     List<Song>.of(visibleSongs),
@@ -1478,6 +1473,12 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                             ),
                           ),
                       ],
+                      if (_selectionMode)
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: SongSelectionBar.height + bottomInset + 10,
+                          ),
+                        ),
                     ],
                   ],
                 ),
@@ -1487,15 +1488,14 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 right: 0,
                 bottom: bottomInset + 10,
                 child: _selectionMode
-                    ? _SelectionBar(
+                    ? SongSelectionBar(
                         selectedCount: _selectedCount,
                         allSelected: _isAllSelected,
-                        downloading: _batchDownloading,
+                        busy: _batchWorking,
                         onToggleAll: _toggleSelectAll,
                         onInvert: _toggleInvertSelection,
-                        onDownload: _selectedCount == 0
-                            ? null
-                            : _downloadSelected,
+                        onDownload: _downloadSelected,
+                        onAddToPlaylist: _addSelectedToPlaylist,
                       )
                     : MiniPlayer(player: widget.player, auth: widget.auth),
               ),
@@ -1523,7 +1523,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 right: 20,
-                bottom: bottomInset + (_selectionMode ? 78 : 18),
+                bottom: bottomInset + 18 + (_selectionMode ? SongSelectionBar.height : 0),
                 child: ScrollToTopButton(controller: _scrollController),
               ),
             ],
@@ -2128,7 +2128,9 @@ class _SongRow extends StatelessWidget {
                   if (selectionMode) ...[
                     Checkbox(
                       value: selected,
-                      onChanged: (_) => onToggleSelect?.call(),
+                      onChanged: onToggleSelect == null
+                          ? null
+                          : (_) => onToggleSelect?.call(),
                       visualDensity: VisualDensity.compact,
                     ),
                     const SizedBox(width: 2),
@@ -2359,84 +2361,6 @@ class _DownloadedIndicator extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-/// 多选模式底部操作栏：全选 / 反选 / 批量下载。
-class _SelectionBar extends StatelessWidget {
-  const _SelectionBar({
-    required this.selectedCount,
-    required this.allSelected,
-    required this.downloading,
-    required this.onToggleAll,
-    required this.onInvert,
-    required this.onDownload,
-  });
-
-  final int selectedCount;
-  final bool allSelected;
-  final bool downloading;
-  final VoidCallback onToggleAll;
-  final VoidCallback onInvert;
-  final VoidCallback? onDownload;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: LiquidGlassCard(
-        borderRadius: AppRadius.xl,
-        padding: const EdgeInsets.fromLTRB(8, 4, 12, 4),
-        enableTouchFlex: false,
-        child: Row(
-          children: [
-            TextButton(
-              onPressed: onToggleAll,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(allSelected ? '取消全选' : '全选'),
-            ),
-            TextButton(
-              onPressed: onInvert,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: const Text('反选'),
-            ),
-            Expanded(
-              child: Text(
-                '已选择 $selectedCount 首',
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: downloading ? null : onDownload,
-              icon: downloading
-                  ? const SizedBox.square(
-                      dimension: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.download_rounded, size: 18),
-              label: Text(downloading ? '加入中…' : '下载($selectedCount)'),
-              style: FilledButton.styleFrom(
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

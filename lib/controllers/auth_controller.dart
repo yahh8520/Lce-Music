@@ -286,6 +286,71 @@ class AuthController extends ChangeNotifier {
     });
   }
 
+  /// 批量写入当前账号的自建歌单，并清除该歌单的详情缓存。
+  Future<void> addSongsToPlaylist(
+    PlaylistSummary playlist,
+    List<Song> songs,
+  ) async {
+    if (!isLoggedIn) throw ApiException('请先登录后再添加歌曲');
+    final target = findUserPlaylist(playlist);
+    final listId = target?.listId;
+    if (target == null ||
+        !target.isCreatedPlaylist ||
+        listId == null ||
+        listId.isEmpty) {
+      throw ApiException('该歌单已不可编辑，请重新选择');
+    }
+
+    final tracks = <String, Song>{};
+    for (final song in songs) {
+      final hash = _likedHash(song);
+      if (song.source == SongSource.kugou && hash.isNotEmpty) {
+        tracks.putIfAbsent(hash, () => song);
+      }
+    }
+    if (tracks.isEmpty) throw ApiException('没有可添加的歌曲');
+
+    final generation = _likeSessionGeneration;
+    final liked = target.isLikedPlaylist;
+    if (liked) {
+      tracks.removeWhere((hash, _) => _likedHashes.contains(hash));
+      if (tracks.isEmpty) return;
+      if (tracks.keys.any(_pendingLikes.containsKey)) {
+        throw ApiException('所选歌曲的收藏状态正在更新，请稍后重试');
+      }
+      // 批量写入「我喜欢」时，使用与单首收藏相同的待处理状态。
+      for (final hash in tracks.keys) {
+        _pendingLikes[hash] = true;
+      }
+      notifyListeners();
+    }
+
+    try {
+      await _api.addSongsToPlaylist(listId, tracks.values.toList());
+      if (generation != _likeSessionGeneration) return;
+      if (liked) _likedStateRevision++;
+      try {
+        await _invalidatePlaylistDetailCache(target);
+        if (generation == _likeSessionGeneration && liked) {
+          await _syncLikedSongs();
+        }
+        await _refreshPlaylistSummaries(generation);
+      } catch (error) {
+        // 写入已经完成，刷新失败时保留写入结果，避免误提示用户重复添加。
+        debugPrint('批量添加后刷新歌单失败：$error');
+      }
+    } finally {
+      if (generation == _likeSessionGeneration) {
+        if (liked) {
+          for (final hash in tracks.keys) {
+            _pendingLikes.remove(hash);
+          }
+        }
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> removeSongFromPlaylist(
     PlaylistSummary playlist,
     Song song,
