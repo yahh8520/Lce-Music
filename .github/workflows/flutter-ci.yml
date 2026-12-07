@@ -197,15 +197,59 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pubspec.yaml
+            /update.md
+
       - uses: actions/download-artifact@v4
         with:
           name: lce-music-release-apk
           path: release
 
-      - name: Name Android release asset
-        run: mv release/app-release.apk "release/lce-music-android-${GITHUB_REF_NAME}.apk"
+      - name: Prepare Android release assets
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
 
-      - uses: softprops/action-gh-release@v2
+          tag = os.environ['GITHUB_REF_NAME']
+          release_dir = Path('release')
+          apk_name = f'lce-music-android-{tag}.apk'
+          if re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+              pubspec = Path('pubspec.yaml').read_text(encoding='utf-8')
+              version = re.search(r'^version:[ \t]*(\d+\.\d+\.\d+)(?:\+\d+)?[ \t]*$', pubspec, re.M)
+              if not version or f'v{version[1]}' != tag:
+                  raise SystemExit(f'发布标签 {tag} 与 pubspec.yaml 的版本不一致')
+
+              changelog = Path('update.md').read_text(encoding='utf-8')
+              notes = re.search(
+                  rf'^##[ \t]+{re.escape(tag)}[ \t]*\n(.*?)(?=^##[ \t]+|\Z)',
+                  changelog, re.M | re.S,
+              )
+              manifest = {'version': tag, 'apk': apk_name, 'notes': notes[1].strip() if notes else ''}
+              (release_dir / 'lce-music-update.json').write_text(
+                  json.dumps(manifest, ensure_ascii=False) + '\n', encoding='utf-8',
+              )
+
+          (release_dir / 'app-release.apk').rename(release_dir / apk_name)
+          PY
+
+      - name: Publish Android APK
+        uses: softprops/action-gh-release@v2
         with:
           files: release/lce-music-android-*.apk
+          fail_on_unmatched_files: true
+
+      # 安装包上传成功后再公开清单，避免客户端提前发现版本。
+      - name: Publish Android update manifest
+        if: hashFiles('release/lce-music-update.json') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/lce-music-update.json
           fail_on_unmatched_files: true

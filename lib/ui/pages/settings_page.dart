@@ -649,7 +649,7 @@ class SettingsPage extends StatelessWidget {
                           : '版本与更新日志',
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => AboutPage(api: api),
+                          builder: (_) => const AboutPage(),
                         ),
                       ),
                     ),
@@ -667,8 +667,13 @@ class SettingsPage extends StatelessWidget {
 
   String _audioInterruptionSummary(PlayerController player) {
     final parts = <String>[];
-    if (!player.audioInterruptionEnabled) parts.add('已阻止打断');
-    if (player.autoResumeAfterInterruption) parts.add('自动恢复');
+    if (!player.audioInterruptionEnabled) {
+      parts.add(player.supportsConcurrentAudio ? '允许同时播放' : '已阻止打断');
+    }
+    if (player.autoResumeAfterInterruption &&
+        (!player.supportsConcurrentAudio || player.audioInterruptionEnabled)) {
+      parts.add('自动恢复');
+    }
     return parts.isEmpty ? '未开启' : parts.join(' · ');
   }
 

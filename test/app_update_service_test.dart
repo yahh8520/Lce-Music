@@ -1,59 +1,141 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:lce_music/config/app_config.dart';
-import 'package:lce_music/models/app_version.dart';
 import 'package:lce_music/services/app_update_service.dart';
-import 'package:lce_music/services/music_api.dart';
 
-class _VersionApi extends Fake implements MusicApi {
-  _VersionApi(this.version);
+const _repository = 'https://github.com/yahh8520/Lce-Music';
+const _manifestUrl =
+    '$_repository/releases/latest/download/lce-music-update.json';
+final _versionParts = AppConfig.appVersion.split('.');
+final _nextTag =
+    'v${_versionParts[0]}.${_versionParts[1]}.'
+    '${int.parse(_versionParts[2]) + 1}';
 
-  final AppVersionInfo version;
-
-  @override
-  Future<AppVersionInfo> latestAppVersion(AppUpdatePlatform platform) async {
-    expect(platform, AppUpdatePlatform.android);
-    return version;
-  }
-}
-
-AppUpdateService _service(String versionName, int versionCode) {
-  return AppUpdateService(
-    _VersionApi(
-      AppVersionInfo(
-        platform: 'android',
-        versionName: versionName,
-        versionCode: versionCode,
-        updateContent: '',
-        downloadUrl: '',
-        forceUpdate: true,
-      ),
-    ),
-  );
-}
+http.Response _manifest(String tag, {String? apk}) => http.Response.bytes(
+  utf8.encode(
+    jsonEncode({
+      'version': tag,
+      'apk': apk ?? 'lce-music-android-$tag.apk',
+      'notes': '- 修复播放问题',
+    }),
+  ),
+  200,
+);
 
 void main() {
   setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.android);
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  test('同版本即使标记强制更新也不提示', () async {
-    final current = AppConfig.appVersion;
-    expect(await _service('v$current+500', 500).checkForUpdate(), isNull);
+  test('直接读取公开附件并返回正式 APK 和中文更新说明', () async {
+    final service = AppUpdateService(
+      client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.toString(), _manifestUrl);
+        expect(request.headers['authorization'], isNull);
+        return _manifest(_nextTag);
+      }),
+    );
+
+    final update = await service.checkForUpdate();
+
+    expect(update?.versionName, _nextTag.substring(1));
+    expect(update?.updateContent, '- 修复播放问题');
+    expect(
+      update?.downloadUri.toString(),
+      '$_repository/releases/download/$_nextTag/lce-music-android-$_nextTag.apk',
+    );
   });
 
-  test('更旧的版本不因编码较大而提示更新', () async {
-    expect(await _service('4.0.0', 4000).checkForUpdate(), isNull);
+  for (final tag in [
+    'v${AppConfig.appVersion}',
+    'v0.0.0',
+    '$_nextTag-beta.1',
+  ]) {
+    test('$tag 不触发更新', () async {
+      final service = AppUpdateService(
+        client: MockClient((_) async => _manifest(tag)),
+      );
+      expect(await service.checkForUpdate(), isNull);
+    });
+  }
+
+  test('只接受与标签匹配的正式 APK', () async {
+    final service = AppUpdateService(
+      client: MockClient((_) async {
+        return _manifest(_nextTag, apk: 'lce-music-android-v0.0.0.apk');
+      }),
+    );
+    expect(await service.checkForUpdate(), isNull);
   });
 
-  test('更新的版本仍可提示', () async {
-    final version = await _service('4.1.1', 3).checkForUpdate();
-    expect(version?.versionName, '4.1.1');
+  test('清单尚未发布时没有可用更新，手动检查可以立即获取', () async {
+    var requestCount = 0;
+    final service = AppUpdateService(
+      client: MockClient((_) async {
+        requestCount++;
+        return requestCount == 1 ? http.Response('', 404) : _manifest(_nextTag);
+      }),
+    );
+
+    expect(await service.checkForUpdate(), isNull);
+    expect(await service.checkForUpdate(), isNull);
+    expect(requestCount, 1);
+    expect(
+      (await service.checkForUpdate(refresh: true))?.versionName,
+      _nextTag.substring(1),
+    );
+    expect(requestCount, 2);
   });
 
-  test('旧记录缺少版本名时仍可使用版本编码', () async {
-    final code = int.parse(AppConfig.appVersionCode);
-    expect(await _service('', code).checkForUpdate(), isNull);
-    final version = await _service('', code + 1).checkForUpdate();
-    expect(version?.versionCode, code + 1);
+  test('同时检查时只发起一次请求', () async {
+    final response = Completer<http.Response>();
+    var requestCount = 0;
+    final service = AppUpdateService(
+      client: MockClient((_) {
+        requestCount++;
+        return response.future;
+      }),
+    );
+
+    final automatic = service.checkForUpdate();
+    final manual = service.checkForUpdate(refresh: true);
+    response.complete(_manifest(_nextTag));
+
+    expect(await automatic, same(await manual));
+    expect(requestCount, 1);
+  });
+
+  test('GitHub 暂时拒绝请求时报告错误，下次检查可以重试', () async {
+    var requestCount = 0;
+    final service = AppUpdateService(
+      client: MockClient((_) async {
+        requestCount++;
+        return requestCount == 1 ? http.Response('', 429) : _manifest(_nextTag);
+      }),
+    );
+
+    await expectLater(service.checkForUpdate(), throwsStateError);
+    expect(await service.checkForUpdate(), isNotNull);
+    expect(requestCount, 2);
+  });
+
+  test('格式错误的清单会报告检查失败', () async {
+    final service = AppUpdateService(
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await expectLater(service.checkForUpdate(), throwsFormatException);
+  });
+
+  test('其他平台不会请求 Android 更新清单', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final service = AppUpdateService(
+      client: MockClient((_) async => fail('其他平台不应发起请求')),
+    );
+    expect(await service.checkForUpdate(), isNull);
   });
 }

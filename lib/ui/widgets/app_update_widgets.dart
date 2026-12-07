@@ -3,7 +3,6 @@ import '../design_tokens.dart';
 
 import '../../models/app_version.dart';
 import '../../services/app_update_service.dart';
-import '../../services/music_api.dart';
 import 'toast.dart';
 
 class AppUpdateBanner extends StatelessWidget {
@@ -72,7 +71,6 @@ class AppUpdateBanner extends StatelessWidget {
 
 Future<void> checkAppUpdateManually({
   required BuildContext context,
-  required MusicApi api,
 }) async {
   if (!AppUpdateService.isSupportedPlatform) {
     return;
@@ -81,14 +79,14 @@ Future<void> checkAppUpdateManually({
   Toast.info('正在检测更新...');
 
   try {
-    final service = AppUpdateService(api);
-    final version = await service.checkForUpdate();
+    final service = AppUpdateService.shared;
+    final version = await service.checkForUpdate(refresh: true);
     if (!context.mounted) {
       return;
     }
 
     if (version == null) {
-      Toast.success('当前已是最新版本');
+      Toast.success('暂无可用更新');
       return;
     }
 
@@ -96,7 +94,6 @@ Future<void> checkAppUpdateManually({
       context: context,
       service: service,
       version: version,
-      force: version.forceUpdate,
     );
   } catch (error) {
     if (!context.mounted) {
@@ -110,22 +107,18 @@ Future<void> showAppUpdateDialog({
   required BuildContext context,
   required AppUpdateService service,
   required AppVersionInfo version,
-  required bool force,
 }) {
   return showDialog<void>(
     context: context,
-    barrierDismissible: !force,
     builder: (dialogContext) {
       Future<void> startUpdate() async {
         try {
-          await service.downloadAndInstall(version);
+          await service.openDownloadInBrowser(version);
           if (!dialogContext.mounted) {
             return;
           }
           Toast.info('正在跳转至浏览器下载更新包');
-          if (!force) {
-            Navigator.of(dialogContext).pop();
-          }
+          Navigator.of(dialogContext).pop();
         } catch (error) {
           if (!dialogContext.mounted) {
             return;
@@ -134,34 +127,30 @@ Future<void> showAppUpdateDialog({
         }
       }
 
-      return PopScope(
-        canPop: !force,
-        child: AlertDialog(
-          icon: const Icon(Icons.system_update_alt_rounded),
-          title: Text(force ? '发现重要更新' : '发现新版本 ${version.versionName}'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420, maxHeight: 360),
-            child: SingleChildScrollView(
-              child: _MarkdownContent(
-                data: version.updateContent.trim().isEmpty
-                    ? '暂无更新说明'
-                    : version.updateContent,
-              ),
+      return AlertDialog(
+        icon: const Icon(Icons.system_update_alt_rounded),
+        title: Text('发现新版本 ${version.versionName}'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 360),
+          child: SingleChildScrollView(
+            child: _MarkdownContent(
+              data: version.updateContent.trim().isEmpty
+                  ? '暂无更新说明'
+                  : version.updateContent,
             ),
           ),
-          actions: [
-            if (!force)
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('以后再说'),
-              ),
-            FilledButton.icon(
-              onPressed: startUpdate,
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('立即更新'),
-            ),
-          ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('以后再说'),
+          ),
+          FilledButton.icon(
+            onPressed: startUpdate,
+            icon: const Icon(Icons.download_rounded),
+            label: const Text('立即更新'),
+          ),
+        ],
       );
     },
   );

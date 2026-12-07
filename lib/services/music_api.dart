@@ -5,7 +5,6 @@ import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 import '../core/api_client.dart';
-import '../models/app_version.dart';
 import '../models/music_models.dart';
 import 'qq_playlist_service.dart';
 
@@ -545,15 +544,6 @@ class MusicApi {
 
   Future<void> addListeningTime() async {
     await _client.post('/listen/timeadd');
-  }
-
-  Future<AppVersionInfo> latestAppVersion(AppUpdatePlatform platform) async {
-    final json = asMap(
-      await _client.get('/mobile/app/versions/latest', {
-        'platform': platform.apiValue,
-      }),
-    );
-    return AppVersionInfo.fromJson(json);
   }
 
   /// 获取歌手专辑列表。

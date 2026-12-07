@@ -67,11 +67,10 @@ class _HomePageState extends State<HomePage> {
 
   final _scrollController = ScrollController();
   Future<_HomeData>? _future;
-  late final AppUpdateService _updateService;
+  final _updateService = AppUpdateService.shared;
   AppVersionInfo? _availableUpdate;
   var _sectionIndex = 0;
   var _updateBannerDismissed = false;
-  var _autoUpdateDialogShown = false;
   static const _shortVideoFmStation = FmStation(
     id: '1048',
     name: '短视频热门歌',
@@ -90,7 +89,6 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _sectionIndex = widget.sectionIndex;
-    _updateService = AppUpdateService(widget.api);
     final cached = _cachedData;
     if (cached != null) {
       _future = Future.value(cached);
@@ -357,25 +355,11 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
-      if (version.forceUpdate) {
-        if (_autoUpdateDialogShown) {
-          return;
-        }
-        _autoUpdateDialogShown = true;
-        await showAppUpdateDialog(
-          context: context,
-          service: _updateService,
-          version: version,
-          force: true,
-        );
-        return;
-      }
-
       if (!_updateBannerDismissed) {
         setState(() => _availableUpdate = version);
       }
     } catch (_) {
-      // The automatic check should stay quiet; manual checks surface errors.
+      // 自动检查失败时保持静默，用户可在关于页手动重试。
     }
   }
 
@@ -388,7 +372,6 @@ class _HomePageState extends State<HomePage> {
       context: context,
       service: _updateService,
       version: version,
-      force: false,
     );
   }
 
