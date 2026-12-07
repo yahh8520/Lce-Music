@@ -5,6 +5,9 @@ typedef DesktopLyricsVisibilityChanged =
     void Function({required bool visible, required bool userClosed});
 
 class DesktopLyricsSettings {
+  static const minDisplayLines = 1;
+  static const maxDisplayLines = 5;
+
   const DesktopLyricsSettings({
     this.opacity = 0.8,
     this.locked = false,
@@ -12,7 +15,8 @@ class DesktopLyricsSettings {
     this.textColor = 0xFFFFFFFF,
     this.backgroundColor = 0xFF1A1A2E,
     this.fontSize = 16.0,
-  });
+    int displayLines = minDisplayLines,
+  }) : _displayLines = displayLines;
 
   final double opacity;
   final bool locked;
@@ -20,6 +24,9 @@ class DesktopLyricsSettings {
   final int textColor;
   final int backgroundColor;
   final double fontSize;
+  final int _displayLines;
+
+  int get displayLines => _displayLines.clamp(minDisplayLines, maxDisplayLines);
 
   DesktopLyricsSettings copyWith({
     double? opacity,
@@ -28,6 +35,7 @@ class DesktopLyricsSettings {
     int? textColor,
     int? backgroundColor,
     double? fontSize,
+    int? displayLines,
   }) {
     return DesktopLyricsSettings(
       opacity: opacity ?? this.opacity,
@@ -36,6 +44,7 @@ class DesktopLyricsSettings {
       textColor: textColor ?? this.textColor,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       fontSize: fontSize ?? this.fontSize,
+      displayLines: displayLines ?? this.displayLines,
     );
   }
 
@@ -46,6 +55,7 @@ class DesktopLyricsSettings {
     'textColor': textColor,
     'backgroundColor': backgroundColor,
     'fontSize': fontSize,
+    'displayLines': displayLines,
   };
 
   factory DesktopLyricsSettings.fromMap(Map<String, dynamic> map) {
@@ -56,6 +66,9 @@ class DesktopLyricsSettings {
       textColor: (map['textColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
       backgroundColor: (map['backgroundColor'] as num?)?.toInt() ?? 0xFF1A1A2E,
       fontSize: (map['fontSize'] as num?)?.toDouble() ?? 16.0,
+      displayLines: map['displayLines'] is int
+          ? map['displayLines'] as int
+          : minDisplayLines,
     );
   }
 }
@@ -114,12 +127,17 @@ class DesktopLyricsService {
     }
   }
 
-  Future<bool> show({required String title, required String artist}) async {
+  Future<bool> show({
+    required String title,
+    required String artist,
+    required bool preview,
+  }) async {
     if (!isSupportedPlatform) return false;
     try {
       await _channel.invokeMethod<void>('show', {
         'title': title,
         'artist': artist,
+        'preview': preview,
       });
       return true;
     } on PlatformException {
@@ -140,13 +158,13 @@ class DesktopLyricsService {
 
   Future<void> updateLyrics({
     required String current,
-    required String next,
+    required List<String> upcoming,
   }) async {
     if (!isSupportedPlatform) return;
     try {
       await _channel.invokeMethod<void>('updateLyrics', {
         'current': current,
-        'next': next,
+        'upcoming': upcoming,
       });
     } on MissingPluginException {
       // ignore

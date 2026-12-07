@@ -2269,6 +2269,7 @@ class PlayerController extends ChangeNotifier {
     final shown = await _desktopLyrics.show(
       title: song.title,
       artist: song.artist,
+      preview: _desktopLyricsPreviewVisible,
     );
     if (shown) {
       _syncDesktopLyrics();
@@ -2279,15 +2280,19 @@ class PlayerController extends ChangeNotifier {
 
   void _syncDesktopLyrics() {
     if (!_shouldShowDesktopLyrics) return;
-    final index = activeLyricIndex;
     if (lyrics.isEmpty) {
-      _desktopLyrics.updateLyrics(current: '', next: '');
+      _desktopLyrics.updateLyrics(current: '', upcoming: const []);
       return;
     }
-    final current = lyrics[index.clamp(0, lyrics.length - 1)].text;
-    final nextIndex = index + 1;
-    final next = nextIndex < lyrics.length ? lyrics[nextIndex].text : '';
-    _desktopLyrics.updateLyrics(current: current, next: next);
+    final index = activeLyricIndex.clamp(0, lyrics.length - 1);
+    // 预先发送最多四句，暂停时上调行数也能立即显示后续歌词。
+    final upcoming = lyrics
+        .skip(index + 1)
+        .map((line) => line.text)
+        .where((text) => text.trim().isNotEmpty)
+        .take(DesktopLyricsSettings.maxDisplayLines - 1)
+        .toList();
+    _desktopLyrics.updateLyrics(current: lyrics[index].text, upcoming: upcoming);
   }
 
   void _syncDesktopPlayState() {
@@ -2546,6 +2551,7 @@ class PlayerController extends ChangeNotifier {
       _desktopLyricsSettingsKey,
       jsonEncode(settings.toMap()),
     );
+    if (!identical(desktopLyricsSettings, settings)) return;
     notifyListeners();
     await _desktopLyrics.updateSettings(settings);
   }

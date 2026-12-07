@@ -1,11 +1,16 @@
+import 'dart:convert';
+
 import "package:audio_service/audio_service.dart";
+import 'package:flutter/material.dart';
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:lce_music/controllers/player_controller.dart";
 import "package:lce_music/core/api_client.dart";
 import "package:lce_music/models/music_models.dart";
+import 'package:lce_music/services/desktop_lyrics_service.dart';
 import "package:lce_music/services/music_api.dart";
 import "package:lce_music/services/music_audio_handler.dart";
+import 'package:lce_music/ui/pages/desktop_lyrics_settings_page.dart';
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
@@ -80,6 +85,87 @@ void main() {
       null,
     );
   });
+
+  test('桌面歌词行数兼容旧设置，限制在 1 至 5 行', () {
+    expect(const DesktopLyricsSettings().displayLines, 1);
+    expect(DesktopLyricsSettings.fromMap({'fontSize': 20}).displayLines, 1);
+    expect(DesktopLyricsSettings.fromMap({'displayLines': 0}).displayLines, 1);
+    expect(DesktopLyricsSettings.fromMap({'displayLines': 8}).displayLines, 5);
+
+    final settings = const DesktopLyricsSettings().copyWith(displayLines: 3);
+    expect(DesktopLyricsSettings.fromMap(settings.toMap()).displayLines, 3);
+    expect(settings.copyWith(fontSize: 18).displayLines, 3);
+  });
+
+  testWidgets('桌面歌词设置支持五档并立即更新暂停中的悬浮窗', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'settings.desktop_lyrics_enabled': true,
+    });
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('kgka_music_hl/desktop_lyrics'),
+          (call) async {
+            calls.add(call);
+            if (call.method == 'checkPermission') return true;
+            return null;
+          },
+        );
+    MethodCall lastCall(String method) =>
+        calls.lastWhere((call) => call.method == method);
+
+    final client = ApiClient();
+    final player = PlayerController(MusicApi(client), MusicAudioHandler());
+    await player.settingsRestored;
+    player.currentSong = const Song(
+      id: 'lyrics-test',
+      hash: 'lyrics-test',
+      title: '测试歌曲',
+      artist: '测试歌手',
+    );
+    player.lyrics = List.generate(
+      6,
+      (index) => LyricLine(
+        time: Duration(seconds: index),
+        text: '歌词 ${index + 1}',
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: DesktopLyricsSettingsPage(player: player)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('显示行数'), findsOneWidget);
+    expect(find.text('1 行'), findsOneWidget);
+    expect(lastCall('show').arguments['preview'], isTrue);
+    expect(lastCall('updateLyrics').arguments, {
+      'current': '歌词 1',
+      'upcoming': ['歌词 2', '歌词 3', '歌词 4', '歌词 5'],
+    });
+
+    final slider = find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.divisions == 4,
+    );
+    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(16, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('5 行'), findsOneWidget);
+    expect(lastCall('updateSettings').arguments['displayLines'], 5);
+    expect(calls.where((call) => call.method == 'updateLyrics'), hasLength(1));
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(prefs.getString('settings.desktop_lyrics_settings')!);
+    expect(saved['displayLines'], 5);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.position = const Duration(seconds: 4);
+    await player.setDesktopLyricsPreviewVisible(true);
+    expect(lastCall('updateLyrics').arguments, {
+      'current': '歌词 5',
+      'upcoming': ['歌词 6'],
+    });
+    player.dispose();
+    client.close();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   test("用户临时关闭桌面歌词悬浮窗不会清空持久化设置，点开软件切回前台自动恢复自启动", () async {
     SharedPreferences.setMockInitialValues({

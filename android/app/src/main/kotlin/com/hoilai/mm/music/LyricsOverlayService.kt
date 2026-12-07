@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.text.TextUtils
 import android.view.Choreographer
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -19,6 +20,7 @@ import android.view.View
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
@@ -27,6 +29,8 @@ class LyricsOverlayService : Service() {
     companion object {
         const val CHANNEL_ID = "kgka_music_hl.lyrics_overlay"
         const val NOTIFICATION_ID = 9001
+        private const val MIN_DISPLAY_LINES = 1
+        private const val MAX_DISPLAY_LINES = 5
 
         const val ACTION_UPDATE_LYRICS = "com.hoilai.mm.music.UPDATE_LYRICS"
         const val ACTION_UPDATE_PLAY_STATE = "com.hoilai.mm.music.UPDATE_PLAY_STATE"
@@ -37,7 +41,8 @@ class LyricsOverlayService : Service() {
         const val ACTION_VISIBILITY_CHANGED = "com.hoilai.mm.music.LYRICS_VISIBILITY_CHANGED"
 
         const val EXTRA_CURRENT_LYRIC = "current_lyric"
-        const val EXTRA_NEXT_LYRIC = "next_lyric"
+        const val EXTRA_UPCOMING_LYRICS = "upcoming_lyrics"
+        const val EXTRA_PREVIEW = "preview"
         const val EXTRA_IS_PLAYING = "is_playing"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -48,6 +53,7 @@ class LyricsOverlayService : Service() {
         const val EXTRA_TEXT_COLOR = "text_color"
         const val EXTRA_BACKGROUND_COLOR = "background_color"
         const val EXTRA_FONT_SIZE = "font_size"
+        const val EXTRA_DISPLAY_LINES = "display_lines"
         const val EXTRA_IS_FOREGROUND = "is_foreground"
         const val EXTRA_LINE_DURATION_MS = "line_duration_ms"
         const val EXTRA_VISIBLE = "visible"
@@ -78,7 +84,8 @@ class LyricsOverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
     private var karaokeView: KaraokeTextView? = null
-    private var tvNextLyric: TextView? = null
+    private var upcomingLyricViews = emptyList<TextView>()
+    private var upcomingLyrics = emptyList<String>()
     private var btnClose: ImageView? = null
     private var btnLock: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -98,6 +105,7 @@ class LyricsOverlayService : Service() {
     private var textColor: Int = Color.WHITE
     private var backgroundColor: Int = Color.parseColor("#1A1A2E")
     private var fontSizeSp: Float = 16f
+    private var displayLines = MIN_DISPLAY_LINES
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,13 +120,14 @@ class LyricsOverlayService : Service() {
         when (intent?.action) {
             ACTION_UPDATE_LYRICS -> {
                 val current = intent.getStringExtra(EXTRA_CURRENT_LYRIC) ?: ""
-                val next = intent.getStringExtra(EXTRA_NEXT_LYRIC) ?: ""
+                val upcoming = intent.getStringArrayListExtra(EXTRA_UPCOMING_LYRICS).orEmpty()
+                val preview = intent.getBooleanExtra(EXTRA_PREVIEW, false)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
                 val artist = intent.getStringExtra(EXTRA_ARTIST) ?: ""
-                if (!isShowing && !isAppForeground) {
+                if (!isShowing && (!isAppForeground || preview)) {
                     showOverlay(title, artist)
                 }
-                updateLyrics(current, next)
+                updateLyrics(current, upcoming)
             }
             ACTION_UPDATE_PLAY_STATE -> {
                 val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
@@ -145,6 +154,8 @@ class LyricsOverlayService : Service() {
                 textColor = colorInt
                 backgroundColor = bgColorInt
                 fontSizeSp = sizeSp
+                displayLines = intent.getIntExtra(EXTRA_DISPLAY_LINES, displayLines)
+                    .coerceIn(MIN_DISPLAY_LINES, MAX_DISPLAY_LINES)
                 saveSettings()
                 applySettings()
             }
@@ -164,12 +175,28 @@ class LyricsOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val inflater = LayoutInflater.from(this)
-        overlayView = inflater.inflate(R.layout.overlay_lyrics, null)
+        val view = inflater.inflate(R.layout.overlay_lyrics, null)
+        overlayView = view
 
-        karaokeView = overlayView?.findViewById(R.id.tv_current_lyric)
-        tvNextLyric = overlayView?.findViewById(R.id.tv_next_lyric)
-        btnClose = overlayView?.findViewById(R.id.btn_close)
-        btnLock = overlayView?.findViewById(R.id.btn_lock)
+        karaokeView = view.findViewById(R.id.tv_current_lyric)
+        val upcomingContainer = view.findViewById<LinearLayout>(R.id.upcoming_lyrics)
+        val rowMargin = (3 * resources.displayMetrics.density).toInt()
+        upcomingLyricViews = List(MAX_DISPLAY_LINES - 1) {
+            TextView(this).apply {
+                textSize = 12f
+                setSingleLine(true)
+                gravity = Gravity.CENTER_HORIZONTAL
+                ellipsize = TextUtils.TruncateAt.END
+                visibility = View.GONE
+                val params = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = rowMargin }
+                upcomingContainer.addView(this, params)
+            }
+        }
+        btnClose = view.findViewById(R.id.btn_close)
+        btnLock = view.findViewById(R.id.btn_lock)
 
         btnClose?.setOnClickListener {
             hideOverlay(userClosed = true)
@@ -188,7 +215,7 @@ class LyricsOverlayService : Service() {
 
         applySettings()
 
-        layoutParams = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -204,11 +231,12 @@ class LyricsOverlayService : Service() {
             x = prefs.getInt(KEY_POS_X, 50)
             y = prefs.getInt(KEY_POS_Y, 100)
         }
+        layoutParams = params
 
-        setupDragListener(overlayView!!, layoutParams!!)
+        setupDragListener(view, params)
 
         try {
-            windowManager?.addView(overlayView, layoutParams)
+            windowManager?.addView(view, params)
             isShowing = true
             notifyVisibilityChanged(visible = true, userClosed = false)
         } catch (e: Exception) {
@@ -305,13 +333,22 @@ class LyricsOverlayService : Service() {
         }
     }
 
-    private fun updateLyrics(current: String, next: String) {
+    private fun updateLyrics(current: String, upcoming: List<String>) {
         stopKaraokeTicker()
         karaokeView?.post {
             karaokeView?.text = if (current.isEmpty()) "暂无歌词" else current
             karaokeView?.progress = 0f
-            tvNextLyric?.text = next
-            tvNextLyric?.visibility = if (next.isEmpty()) View.GONE else View.VISIBLE
+        }
+        upcomingLyrics = upcoming.take(MAX_DISPLAY_LINES - 1)
+        renderUpcomingLyrics()
+    }
+
+    /** 只调整后续歌词行，切换行数时保留当前句的高亮进度。 */
+    private fun renderUpcomingLyrics() {
+        upcomingLyricViews.forEachIndexed { index, view ->
+            val lyric = if (index < displayLines - 1) upcomingLyrics.getOrNull(index) else null
+            view.text = lyric.orEmpty()
+            view.visibility = if (lyric.isNullOrBlank()) View.GONE else View.VISIBLE
         }
     }
 
@@ -397,14 +434,16 @@ class LyricsOverlayService : Service() {
             )
             karaokeView?.textSizeSp = fontSizeSp
 
-            // Next lyric color (slightly dimmer)
+            // 后续歌词用较浅的颜色区分当前句。
             val dimAlpha = (Color.alpha(textColor) * 0.5f).toInt().coerceIn(0, 255)
-            tvNextLyric?.setTextColor(Color.argb(
+            val upcomingColor = Color.argb(
                 dimAlpha,
                 Color.red(textColor),
                 Color.green(textColor),
                 Color.blue(textColor)
-            ))
+            )
+            upcomingLyricViews.forEach { it.setTextColor(upcomingColor) }
+            renderUpcomingLyrics()
 
             // Lock state: hide buttons when locked (compact mode)
             if (isLocked) {
@@ -449,6 +488,8 @@ class LyricsOverlayService : Service() {
         textColor = prefs.getInt(KEY_TEXT_COLOR, Color.WHITE)
         backgroundColor = prefs.getInt(KEY_BACKGROUND_COLOR, Color.parseColor("#1A1A2E"))
         fontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 16f)
+        displayLines = prefs.getInt(EXTRA_DISPLAY_LINES, MIN_DISPLAY_LINES)
+            .coerceIn(MIN_DISPLAY_LINES, MAX_DISPLAY_LINES)
     }
 
     private fun saveSettings() {
@@ -460,6 +501,7 @@ class LyricsOverlayService : Service() {
             .putInt(KEY_TEXT_COLOR, textColor)
             .putInt(KEY_BACKGROUND_COLOR, backgroundColor)
             .putFloat(KEY_FONT_SIZE, fontSizeSp)
+            .putInt(EXTRA_DISPLAY_LINES, displayLines)
             .apply()
     }
 
@@ -471,7 +513,8 @@ class LyricsOverlayService : Service() {
         } catch (_: Exception) {}
         overlayView = null
         karaokeView = null
-        tvNextLyric = null
+        upcomingLyricViews = emptyList()
+        upcomingLyrics = emptyList()
         btnClose = null
         btnLock = null
         layoutParams = null
