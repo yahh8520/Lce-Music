@@ -1,0 +1,179 @@
+windows/CMakeLists.txt
+  ae1b112cb0c21430 3,7
+lib/services/music_api.dart
+  ae1b112cb0c21430 1261-1262,1264,1266,2187,2202,2208,2216,2222,2230,2236
+test/playlist_import_test.dart
+  ae1b112cb0c21430 8-15
+windows/runner/Runner.rc
+  ae1b112cb0c21430 93,95,97-98
+test/playlist_export_test.dart
+  ae1b112cb0c21430 6-9
+lib/ui/pages/library_page.dart
+  ae1b112cb0c21430 622
+test/search_ui_settings_test.dart
+  ae1b112cb0c21430 2
+android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+  ae1b112cb0c21430 3-6
+test/shuffle_cycle_test.dart
+  ae1b112cb0c21430 5-6
+lib/main.dart
+  ae1b112cb0c21430 41,54,63-64,78,81
+android/app/src/main/kotlin/com/hoilai/mm/music/LyricsOverlayService.kt
+  ae1b112cb0c21430 525
+.github/workflows/windows-build.yml
+  ae1b112cb0c21430 111-112,119,128,138
+lib/models/music_models.dart
+  ae1b112cb0c21430 128,138
+lib/ui/widgets/import_playlist_sheet.dart
+  ae1b112cb0c21430 94
+test/download_metadata_test.dart
+  ae1b112cb0c21430 7-11
+test/song_url_test.dart
+  ae1b112cb0c21430 5-7
+README.md
+  ae1b112cb0c21430 35,111
+test/playback_state_test.dart
+  ae1b112cb0c21430 2-3
+test/artist_albums_page_test.dart
+  ae1b112cb0c21430 5-11
+web/index.html
+  ae1b112cb0c21430 26,32
+test/rank_page_test.dart
+  ae1b112cb0c21430 6-8
+lib/ui/pages/app_shell.dart
+  ae1b112cb0c21430 7,110-112
+test/log_service_test.dart
+  ae1b112cb0c21430 4,58,82,88,105
+lib/ui/pages/login_page.dart
+  ae1b112cb0c21430 526
+lib/ui/widgets/song_action_sheets.dart
+  ae1b112cb0c21430 132
+test/artist_album_test.dart
+  ae1b112cb0c21430 6-8
+test/favorite_feedback_test.dart
+  ae1b112cb0c21430 8-13
+test/player_desktop_lyrics_test.dart
+  ae1b112cb0c21430 4-12
+test/download_controller_test.dart
+  ae1b112cb0c21430 7-12
+linux/runner/my_application.cc
+  ae1b112cb0c21430 48,52,58-62
+lib/config/app_config.dart
+  ae1b112cb0c21430 6-7,29
+lib/ui/pages/playlist_detail_page.dart
+  ae1b112cb0c21430 2502
+linux/CMakeLists.txt
+  ae1b112cb0c21430 3,7
+.vscode/settings.json
+  ae1b112cb0c21430 2-3
+lib/ui/pages/about_page.dart
+  ae1b112cb0c21430 18,155,230
+macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
+  ae1b112cb0c21430 18,34,69,86
+macos/Runner.xcodeproj/project.pbxproj
+  ae1b112cb0c21430 2
+lib/services/music_audio_handler.dart
+  ae1b112cb0c21430 299,308,335,344
+lib/ui/widgets/car_left_player_panel.dart
+  ae1b112cb0c21430 2-3,352-356,360
+macos/Runner/Base.lproj/MainMenu.xib
+  ae1b112cb0c21430 25,27,29,43,61,333
+lib/services/download_service.dart
+  ae1b112cb0c21430 80,93,109
+test/audio_interruption_test.dart
+  ae1b112cb0c21430 8-17
+macos/Runner/Configs/AppInfo.xcconfig
+  ae1b112cb0c21430 8
+web/manifest.json
+  ae1b112cb0c21430 2-3,8
+test/notification_permission_service_test.dart
+  ae1b112cb0c21430 6
+android/app/src/main/AndroidManifest.xml
+  ae1b112cb0c21430 18
+test/id3_tag_writer_test.dart
+  ae1b112cb0c21430 6-7
+test/player_queue_locate_test.dart
+  ae1b112cb0c21430 4-15
+android/app/src/main/kotlin/com/hoilai/mm/music/MainActivity.kt
+  ae1b112cb0c21430 143,963
+test/song_from_search_test.dart
+  ae1b112cb0c21430 2
+test/folder_filter_test.dart
+  ae1b112cb0c21430 2-3
+windows/runner/main.cpp
+  ae1b112cb0c21430 30
+test/theme_mode_test.dart
+  ae1b112cb0c21430 3
+pubspec.yaml
+  ae1b112cb0c21430 1-2
+test/pinyin_sort_test.dart
+  ae1b112cb0c21430 2
+test/bluetooth_lyrics_test.dart
+  ae1b112cb0c21430 6-10
+test/release_date_test.dart
+  ae1b112cb0c21430 2
+test/search_hot_toggle_test.dart
+  ae1b112cb0c21430 5-11
+.github/workflows/flutter-ci.yml
+  ae1b112cb0c21430 154
+android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+  ae1b112cb0c21430 3-6
+lib/services/audio_effects_service.dart
+  ae1b112cb0c21430 88,112,137,159
+ios/Runner/Info.plist
+  ae1b112cb0c21430 10,18
+lib/services/log_service.dart
+  ae1b112cb0c21430 138,296,408,418-419,442-444,454-456,466-468
+test/local_lyrics_test.dart
+  ae1b112cb0c21430 5-10
+test/song_models_test.dart
+  ae1b112cb0c21430 2
+lib/services/vip_background_task.dart
+  ae1b112cb0c21430 238
+test/playback_stats_test.dart
+  ae1b112cb0c21430 2
+test/scroll_to_top_button_test.dart
+  ae1b112cb0c21430 3
+test/search_suggest_test.dart
+  ae1b112cb0c21430 6-7
+lib/controllers/download_controller.dart
+  ae1b112cb0c21430 153,170,302,342,347
+.github/workflows/ios-build.yml
+  ae1b112cb0c21430 30,70-72,74-77,90-92,109-111,118-119,127,129
+test/desktop_lyrics_test.dart
+  ae1b112cb0c21430 3-6
+android/app/src/main/res/drawable/ic_launcher_background.xml
+  ae1b112cb0c21430 2-4
+lib/controllers/player_controller.dart
+  ae1b112cb0c21430 693,768,773,782,787,807,812,822,841,856,1052,2034,2861,3453,3518
+lib/services/flac_tag_writer.dart
+  ae1b112cb0c21430 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "f783b9f9b5b14d74a67b2c9ca4fe396d44d93a00",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 1006,
+      "total_deletions": 396,
+      "accepted_lines": 995,
+      "overriden_lines": 2,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/d59c787a18d1fa58245294b5409cbd439e6c7ef100be92a180d7c4c0fa571741",
+      "token_usage": {
+        "input_tokens": 291733,
+        "output_tokens": 85583,
+        "cache_read_tokens": 32550016,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
