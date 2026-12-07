@@ -1,0 +1,226 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lce_music/controllers/auth_controller.dart';
+import 'package:lce_music/controllers/download_controller.dart';
+import 'package:lce_music/controllers/player_controller.dart';
+import 'package:lce_music/controllers/theme_controller.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/cache_service.dart';
+import 'package:lce_music/services/music_api.dart';
+import 'package:lce_music/services/search_ui_settings.dart';
+import 'package:lce_music/ui/pages/playlist_detail_page.dart';
+import 'package:lce_music/ui/pages/search_page.dart';
+import 'package:lce_music/ui/widgets/song_selection_bar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _first = Song(id: '1', hash: 'a', title: '第一首', artist: '歌手');
+const _second = Song(id: '2', hash: 'b', title: '第二首', artist: '歌手');
+const _songs = [_first, _second];
+const _playlist = PlaylistSummary(
+  id: 'target',
+  title: '我的歌单',
+  sourceGlobalId: 'target-global',
+  listId: '123',
+  type: 0,
+);
+
+class _Api extends Fake implements MusicApi {
+  final writes = <(String, List<Song>)>[];
+  var failWrite = false;
+
+  @override
+  Future<List<String>> searchSuggest(String keywords) async => [];
+
+  @override
+  Future<List<Song>> searchSongs(
+    String keywords, {
+    int page = 1,
+    int pageSize = 30,
+  }) async => _songs;
+
+  @override
+  Future<List<Song>> albumSongs(
+    String id, {
+    int page = 1,
+    int pageSize = 30,
+  }) async => _songs;
+
+  @override
+  Future<AlbumDetail> albumDetail(String id) async =>
+      AlbumDetail(id: id, name: '测试专辑');
+
+  @override
+  Future<List<PlaylistSummary>> userPlaylists({
+    int page = 1,
+    int pageSize = 30,
+  }) async => [_playlist];
+
+  @override
+  Future<void> addSongsToPlaylist(String listId, List<Song> songs) async {
+    writes.add((listId, List.of(songs)));
+    if (failWrite) throw StateError('模拟写入失败');
+  }
+}
+
+class _Downloads extends ChangeNotifier implements DownloadController {
+  final batches = <(List<Song>, AudioQuality)>[];
+
+  @override
+  bool isDownloaded(Song song) => false;
+
+  @override
+  Future<BatchDownloadResult> enqueueBatch(
+    List<Song> songs,
+    AudioQuality quality,
+  ) async {
+    batches.add((List.of(songs), quality));
+    return BatchDownloadResult(enqueued: songs.length, skipped: 0, failed: 0);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Player extends ChangeNotifier implements PlayerController {
+  @override
+  final _Downloads downloadController = _Downloads();
+
+  @override
+  bool get isPlaying => false;
+
+  @override
+  Song? get currentSong => null;
+
+  @override
+  AudioQuality get audioQuality => AudioQuality.lossless;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late _Api api;
+  late AuthController auth;
+  late _Player player;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    SearchUiSettings.instance.showHotSearch.value = false;
+    ThemeController();
+    api = _Api();
+    auth = AuthController(api, CacheService())
+      ..session = const LoginSession(userId: 'user', token: 'test-token')
+      ..playlists = [_playlist];
+    player = _Player();
+  });
+
+  tearDown(() {
+    auth.dispose();
+    player.downloadController.dispose();
+    player.dispose();
+    SearchUiSettings.instance.showHotSearch.value = true;
+  });
+
+  testWidgets('单曲搜索复用全选和反选，只将选中的歌曲下载', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SearchPage(api: api, auth: auth, player: player),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '歌手');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 2 首'), findsOneWidget);
+    await tester.tap(find.text(_second.title));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('反选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('批量下载'));
+    await tester.pumpAndSettle();
+
+    final download = player.downloadController.batches.single;
+    expect(download.$1, [_second]);
+    expect(download.$2, AudioQuality.lossless);
+    expect(find.byType(SongSelectionBar), findsNothing);
+
+    await tester.tap(find.text('选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_first.title));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 首'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '新关键词');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.byType(SongSelectionBar), findsNothing);
+
+    await tester.tap(find.text('选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加到歌单'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text(_playlist.title));
+    await tester.pumpAndSettle();
+    expect(api.writes.single.$1, '123');
+    expect(api.writes.single.$2, _songs);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('专辑全选后一次加入目标歌单，写入失败可保留所选歌曲', (tester) async {
+    final cache = CacheService();
+    await cache.write('cache_playlist_target', {'songs': []});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PlaylistDetailPage(
+          api: api,
+          auth: auth,
+          player: player,
+          playlist: const PlaylistSummary(id: 'album', title: '测试专辑'),
+          readOnly: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+
+    api.failWrite = true;
+    await tester.tap(find.text('添加到歌单'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text(_playlist.title));
+    await tester.pumpAndSettle();
+    expect(api.writes.single.$1, '123');
+    expect(api.writes.single.$2, _songs);
+    expect(find.byType(SongSelectionBar), findsOneWidget);
+
+    api.failWrite = false;
+    await tester.tap(find.text('添加到歌单'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text(_playlist.title));
+    await tester.pumpAndSettle();
+    expect(api.writes.map((write) => write.$1), ['123', '123']);
+    expect(api.writes.last.$2, _songs);
+    expect(find.byType(SongSelectionBar), findsNothing);
+    expect(
+      (await SharedPreferences.getInstance()).containsKey(
+        'cache_playlist_target',
+      ),
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

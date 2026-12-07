@@ -7,6 +7,7 @@ import '../design_tokens.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/player_controller.dart';
 import '../../controllers/theme_controller.dart';
+import '../../core/api_client.dart';
 import '../../models/music_models.dart';
 import 'artwork.dart';
 import 'song_artwork.dart';
@@ -129,7 +130,7 @@ Future<void> showSongActionSheet({
                         Navigator.of(sheetContext).pop();
                         final shareText = '🎵 推荐歌曲：《${song.title}》 - ${song.artist}'
                             '${song.albumName != null && song.albumName!.isNotEmpty ? '（专辑：${song.albumName}）' : ''}\n'
-                            '来自 KA Music';
+                            '来自 Lce Music';
                         Clipboard.setData(ClipboardData(text: shareText));
                         Toast.success('已复制歌曲分享信息到剪贴板');
                       },
@@ -264,10 +265,65 @@ Future<void> showAddToPlaylistSheet({
   required AuthController auth,
   required Song song,
 }) async {
+  final picked = await _pickPlaylist(context, auth);
+  if (picked == null || !context.mounted) return;
+
+  try {
+    await auth.addSongToPlaylist(picked, song);
+    if (auth.errorMessage != null) {
+      throw Exception(auth.errorMessage);
+    }
+    Toast.success('已添加到 ${picked.title}');
+  } catch (error) {
+    Toast.error('添加失败：$error');
+  }
+}
+
+/// 用同一个歌单选择器提交多首歌曲，取消或失败时保留页面上的选择。
+Future<bool> showAddSongsToPlaylistSheet({
+  required BuildContext context,
+  required AuthController auth,
+  required List<Song> songs,
+}) async {
+  if (!auth.isLoggedIn) {
+    Toast.info('请先登录后再添加歌曲');
+    return false;
+  }
+  final eligible = songs
+      .where(
+        (song) => song.source == SongSource.kugou && song.hash.trim().isNotEmpty,
+      )
+      .toList();
+  if (eligible.isEmpty) {
+    Toast.info('所选歌曲暂不支持添加到歌单');
+    return false;
+  }
+
+  final picked = await _pickPlaylist(context, auth);
+  if (picked == null || !context.mounted) return false;
+  try {
+    await auth.addSongsToPlaylist(picked, eligible);
+    final skipped = songs.length - eligible.length;
+    final suffix = skipped == 0 ? '' : '，跳过 $skipped 首暂不支持的歌曲';
+    Toast.success('已提交到 ${picked.title}$suffix');
+    return true;
+  } on ApiException catch (error) {
+    Toast.error(error.message);
+    return false;
+  } catch (error) {
+    Toast.error('添加失败：$error');
+    return false;
+  }
+}
+
+Future<PlaylistSummary?> _pickPlaylist(
+  BuildContext context,
+  AuthController auth,
+) {
   final playlists = auth.createdPlaylists
       .where((playlist) => playlist.listId?.isNotEmpty == true)
       .toList();
-  final picked = await showModalBottomSheet<PlaylistSummary>(
+  return showModalBottomSheet<PlaylistSummary>(
     context: context,
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surface,
@@ -333,17 +389,36 @@ Future<void> showAddToPlaylistSheet({
       );
     },
   );
+}
 
-  if (picked == null || !context.mounted) return;
-
+/// 批量加入现有下载队列，沿用播放器音质并反馈实际入队结果。
+Future<bool> queueSongDownloadsWithFeedback({
+  required PlayerController player,
+  required List<Song> songs,
+}) async {
+  final downloads = player.downloadController;
+  if (downloads == null) {
+    Toast.error('下载功能不可用');
+    return false;
+  }
+  if (songs.isEmpty) return false;
   try {
-    await auth.addSongToPlaylist(picked, song);
-    if (auth.errorMessage != null) {
-      throw Exception(auth.errorMessage);
+    final result = await downloads.enqueueBatch(songs, player.audioQuality);
+    final parts = [
+      '已加入下载队列 ${result.enqueued} 首',
+      if (result.skipped > 0) '跳过 ${result.skipped} 首（已下载或下载中）',
+      if (result.failed > 0) '失败 ${result.failed} 首',
+    ];
+    final message = parts.join('，');
+    if (result.failed > 0) {
+      Toast.error(message);
+      return false;
     }
-    Toast.success('已添加到 ${picked.title}');
-  } catch (error) {
-    Toast.error('添加失败：$error');
+    Toast.success(message);
+    return true;
+  } catch (_) {
+    Toast.error('加入下载队列失败');
+    return false;
   }
 }
 

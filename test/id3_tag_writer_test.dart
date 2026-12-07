@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/id3_tag_writer.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/id3_tag_writer.dart';
 
 void main() {
   test('Id3TagWriter injects valid ID3v2.3 tags readable by audio_metadata_reader', () async {

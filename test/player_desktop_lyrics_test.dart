@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/auth_controller.dart';
-import 'package:kgka_music_hl/controllers/player_controller.dart';
-import 'package:kgka_music_hl/controllers/theme_controller.dart';
-import 'package:kgka_music_hl/core/api_client.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/cache_service.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
-import 'package:kgka_music_hl/services/music_audio_handler.dart';
-import 'package:kgka_music_hl/ui/pages/player_page.dart';
+import 'package:lce_music/controllers/auth_controller.dart';
+import 'package:lce_music/controllers/player_controller.dart';
+import 'package:lce_music/controllers/theme_controller.dart';
+import 'package:lce_music/core/api_client.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/cache_service.dart';
+import 'package:lce_music/services/music_api.dart';
+import 'package:lce_music/services/music_audio_handler.dart';
+import 'package:lce_music/ui/pages/player_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _RouteObserver extends NavigatorObserver {

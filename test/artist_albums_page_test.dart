@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/auth_controller.dart';
-import 'package:kgka_music_hl/controllers/player_controller.dart';
-import 'package:kgka_music_hl/controllers/theme_controller.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
-import 'package:kgka_music_hl/ui/pages/artist_albums_page.dart';
-import 'package:kgka_music_hl/ui/pages/artist_detail_page.dart';
+import 'package:lce_music/controllers/auth_controller.dart';
+import 'package:lce_music/controllers/player_controller.dart';
+import 'package:lce_music/controllers/theme_controller.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/music_api.dart';
+import 'package:lce_music/ui/pages/artist_albums_page.dart';
+import 'package:lce_music/ui/pages/artist_detail_page.dart';
 
 /// 记录请求页码的假接口：第 1 页 30 张（满页 → 还有更多），第 2 页 5 张。
 class _Api extends Fake implements MusicApi {

@@ -1,0 +1,54 @@
+name: Build macOS ZIP
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter build macos --release
+
+      - name: Package macOS app
+        run: |
+          ditto -c -k --keepParent \
+            "build/macos/Build/Products/Release/Lce Music.app" \
+            lce-music-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lce-music-macos
+          path: lce-music-macos.zip
+          if-no-files-found: error
+
+  publish-macos:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lce-music-macos
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: lce-music-macos.zip
+          fail_on_unmatched_files: true

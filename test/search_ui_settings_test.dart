@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/services/search_ui_settings.dart';
+import 'package:lce_music/services/search_ui_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

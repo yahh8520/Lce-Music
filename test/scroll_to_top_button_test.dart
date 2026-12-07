@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/ui/widgets/scroll_to_top_button.dart';
+import 'package:lce_music/ui/widgets/scroll_to_top_button.dart';
 
 void main() {
   testWidgets('ScrollToTopButton appears on scroll and scrolls to top on tap', (tester) async {

@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/core/api_client.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/cache_service.dart';
-import 'package:kgka_music_hl/services/local_lyrics_service.dart';
-import 'package:kgka_music_hl/services/local_song_matcher.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
+import 'package:lce_music/core/api_client.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/cache_service.dart';
+import 'package:lce_music/services/local_lyrics_service.dart';
+import 'package:lce_music/services/local_song_matcher.dart';
+import 'package:lce_music/services/music_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const matchedSong = Song(

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../config/app_config.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/download_controller.dart';
 import '../../controllers/player_controller.dart';
@@ -106,7 +107,9 @@ class _AppShellState extends State<AppShell>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('开启通知'),
-        content: const Text('允许 KA Music 显示通知，例如后台播放时的控制卡片。跳过后仍可正常播放。'),
+        content: const Text(
+          '允许 ${AppConfig.appName} 显示通知，例如后台播放时的控制卡片。跳过后仍可正常播放。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

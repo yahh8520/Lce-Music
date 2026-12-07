@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:kgka_music_hl/controllers/auth_controller.dart';
-import 'package:kgka_music_hl/core/api_client.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/cache_service.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
-import 'package:kgka_music_hl/services/playlist_import_service.dart';
-import 'package:kgka_music_hl/services/qq_playlist_service.dart';
-import 'package:kgka_music_hl/ui/widgets/import_playlist_sheet.dart';
+import 'package:lce_music/controllers/auth_controller.dart';
+import 'package:lce_music/core/api_client.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/cache_service.dart';
+import 'package:lce_music/services/music_api.dart';
+import 'package:lce_music/services/playlist_import_service.dart';
+import 'package:lce_music/services/qq_playlist_service.dart';
+import 'package:lce_music/ui/widgets/import_playlist_sheet.dart';
 
 http.Response qqPage(List<Map<String, Object>> songs, {int total = 1}) =>
     http.Response(

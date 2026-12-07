@@ -32,7 +32,17 @@ class AppVersionInfo {
 
   bool get hasDownloadUrl => downloadUrl.trim().isNotEmpty;
 
+  /// 优先按版本名逐段比较，避免构建编号较大的同版或旧版触发更新。
   bool get isNewerThanCurrent {
+    final latest = _releaseVersionParts(versionName);
+    final current = _releaseVersionParts(AppConfig.appVersion);
+    if (latest != null && current != null) {
+      for (var index = 0; index < current.length; index++) {
+        final order = latest[index].compareTo(current[index]);
+        if (order != 0) return order > 0;
+      }
+      return false;
+    }
     final currentCode = normalizedVersionCode(AppConfig.appVersionCode);
     return versionCode > currentCode;
   }
@@ -48,6 +58,21 @@ class AppVersionInfo {
       releaseDate: DateTime.tryParse(asString(json['releaseDate']) ?? ''),
     );
   }
+}
+
+final _releaseVersionPattern = RegExp(
+  r'^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$',
+  caseSensitive: false,
+);
+
+List<int>? _releaseVersionParts(String name) {
+  final match = _releaseVersionPattern.firstMatch(name.trim());
+  if (match == null) return null;
+  final major = int.tryParse(match.group(1)!);
+  final minor = int.tryParse(match.group(2)!);
+  final patch = int.tryParse(match.group(3)!);
+  if (major == null || minor == null || patch == null) return null;
+  return [major, minor, patch];
 }
 
 int normalizedVersionCode(Object? value) {

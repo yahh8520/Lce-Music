@@ -4,12 +4,12 @@ import 'dart:io';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/download_controller.dart';
-import 'package:kgka_music_hl/core/api_client.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/download_service.dart';
-import 'package:kgka_music_hl/services/download_metadata_writer.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
+import 'package:lce_music/controllers/download_controller.dart';
+import 'package:lce_music/core/api_client.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/download_service.dart';
+import 'package:lce_music/services/download_metadata_writer.dart';
+import 'package:lce_music/services/music_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeDownloadService extends DownloadService {

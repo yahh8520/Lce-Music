@@ -17,6 +17,7 @@ import '../widgets/mini_player.dart';
 import '../widgets/favorite_button.dart';
 import '../widgets/now_playing_badge.dart';
 import '../widgets/song_action_sheets.dart';
+import '../widgets/song_selection_bar.dart';
 import '../widgets/toast.dart';
 import '../widgets/marquee_text.dart';
 import '../widgets/scroll_to_top_button.dart';
@@ -48,6 +49,8 @@ enum _SearchPlatform { kugou, netease }
 /// 搜索类型。
 enum _SearchType { song, album }
 
+String _searchSongHash(Song song) => song.hash.trim().toLowerCase();
+
 class _SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
@@ -62,6 +65,9 @@ class _SearchPageState extends State<SearchPage> {
   List<ArtistAlbum> _albums = const [];
   bool _loading = false;
   bool _searched = false;
+  bool _selectionMode = false;
+  bool _batchWorking = false;
+  final Set<String> _selectedHashes = {};
 
   /// 最近一次真正发起搜索的关键词。
   ///
@@ -85,6 +91,17 @@ class _SearchPageState extends State<SearchPage> {
   /// 是否展示热搜（设置项，默认开启）。关闭时搜索页不请求也不渲染热搜。
   bool get _showHotSearch => _searchUi.showHotSearch.value;
   List<String> _searchHistory = const [];
+
+  Map<String, Song> get _selectableSongs {
+    final songs = <String, Song>{};
+    for (final song in _results) {
+      final hash = _searchSongHash(song);
+      if (song.source == SongSource.kugou && hash.isNotEmpty) {
+        songs.putIfAbsent(hash, () => song);
+      }
+    }
+    return songs;
+  }
 
   @override
   void initState() {
@@ -150,6 +167,7 @@ class _SearchPageState extends State<SearchPage> {
       // 清空输入：让进行中的搜索请求全部失效，避免返回后把结果又填回来
       _searchSerial++;
       setState(() {
+        _clearSelection();
         _suggestions = const [];
         _suggestLoading = false;
         _results = const [];
@@ -165,6 +183,7 @@ class _SearchPageState extends State<SearchPage> {
     // 这里只在关键词真的变了时处理：光标移动也会触发监听，不能据此清空结果。
     if (_searched && text != _lastSearchedKeyword) {
       setState(() {
+        _clearSelection();
         _searched = false;
         _loading = false;
         _results = const [];
@@ -208,6 +227,7 @@ class _SearchPageState extends State<SearchPage> {
     final type = _type;
     final platform = _platform;
     setState(() {
+      _clearSelection();
       _loading = true;
       _suggestions = const [];
       _suggestLoading = false;
@@ -322,6 +342,95 @@ class _SearchPageState extends State<SearchPage> {
 
   void _playSong(Song song) {
     widget.player.playSong(song, queue: _results);
+  }
+
+  /// 搜索上下文变化时清除选择，避免提交上一轮结果。
+  void _clearSelection() {
+    _selectionMode = false;
+    _selectedHashes.clear();
+  }
+
+  void _toggleSelectionMode() {
+    setState(() {
+      if (_selectionMode) {
+        _clearSelection();
+      } else {
+        _selectionMode = true;
+      }
+    });
+  }
+
+  void _toggleSongSelection(Song song) {
+    final hash = _searchSongHash(song);
+    setState(() {
+      if (!_selectedHashes.add(hash)) _selectedHashes.remove(hash);
+    });
+  }
+
+  void _toggleSelectAll() {
+    final hashes = _selectableSongs.keys;
+    setState(() {
+      if (_selectedHashes.length == hashes.length) {
+        _selectedHashes.clear();
+      } else {
+        _selectedHashes.addAll(hashes);
+      }
+    });
+  }
+
+  void _invertSelection() {
+    setState(() {
+      for (final hash in _selectableSongs.keys) {
+        if (!_selectedHashes.add(hash)) _selectedHashes.remove(hash);
+      }
+    });
+  }
+
+  /// 提交搜索结果中的选中项，使用快照避免查询变化影响本次操作。
+  Future<void> _runSelectionAction(
+    Future<bool> Function(List<Song>) action,
+  ) async {
+    if (_batchWorking || _selectedHashes.isEmpty) return;
+    final selection = _selectableSongs.entries
+        .where((entry) => _selectedHashes.contains(entry.key))
+        .map((entry) => entry.value)
+        .toList();
+    final searchSerial = _searchSerial;
+    setState(() => _batchWorking = true);
+    var completed = false;
+    try {
+      completed = await action(selection);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _batchWorking = false;
+          if (completed && searchSerial == _searchSerial) _clearSelection();
+        });
+      }
+    }
+  }
+
+  Widget _buildSelectionBar() {
+    return SongSelectionBar(
+      selectedCount: _selectedHashes.length,
+      allSelected: _selectedHashes.length == _selectableSongs.length,
+      busy: _batchWorking,
+      onToggleAll: _toggleSelectAll,
+      onInvert: _invertSelection,
+      onDownload: () => _runSelectionAction(
+        (songs) => queueSongDownloadsWithFeedback(
+          player: widget.player,
+          songs: songs,
+        ),
+      ),
+      onAddToPlaylist: () => _runSelectionAction(
+        (songs) => showAddSongsToPlaylistSheet(
+          context: context,
+          auth: widget.auth,
+          songs: songs,
+        ),
+      ),
+    );
   }
 
   void _openArtist(Song song) {
@@ -481,6 +590,7 @@ class _SearchPageState extends State<SearchPage> {
                     builder: (context, _) => _buildBody(context),
                   ),
                 ),
+                if (_selectionMode) _buildSelectionBar(),
               ],
             ),
           ),
@@ -632,11 +742,14 @@ class _SearchPageState extends State<SearchPage> {
               left: 0,
               right: 0,
               bottom: MediaQuery.paddingOf(context).bottom + 10,
-              child: MiniPlayer(player: widget.player, auth: widget.auth),
+              child: _selectionMode
+                  ? _buildSelectionBar()
+                  : MiniPlayer(player: widget.player, auth: widget.auth),
             ),
             Positioned(
               right: 20,
-              bottom: MediaQuery.paddingOf(context).bottom + 18,
+              bottom: MediaQuery.paddingOf(context).bottom +
+                  18 + (_selectionMode ? SongSelectionBar.height : 0),
               child: ScrollToTopButton(controller: _resultsScrollController),
             ),
           ],
@@ -648,6 +761,7 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildBody(BuildContext context) {
     final text = _controller.text.trim();
+    final showSelection = _searched && !_loading && _selectableSongs.isNotEmpty;
 
     return Column(
       children: [
@@ -656,7 +770,19 @@ class _SearchPageState extends State<SearchPage> {
           _TypeSelector(type: _type, onChanged: _switchType),
           // 专辑搜索目前仅酷狗源支持，歌曲搜索才显示平台切换
           if (_type == _SearchType.song)
-            _PlatformSelector(platform: _platform, onChanged: _switchPlatform),
+            _PlatformSelector(
+              platform: _platform,
+              onChanged: _switchPlatform,
+              selectionAction: showSelection
+                  ? TextButton.icon(
+                      onPressed: _batchWorking ? null : _toggleSelectionMode,
+                      icon: Icon(
+                        _selectionMode ? Icons.close_rounded : Icons.checklist_rounded,
+                      ),
+                      label: Text(_selectionMode ? '取消' : '选择'),
+                    )
+                  : null,
+            ),
         ],
         Expanded(child: _buildContent(context, text)),
       ],
@@ -695,6 +821,9 @@ class _SearchPageState extends State<SearchPage> {
               player: widget.player,
               onViewArtist: _openArtist,
               controller: _resultsScrollController,
+              selectionMode: _selectionMode,
+              selectedHashes: _selectedHashes,
+              onToggleSelection: _batchWorking ? null : _toggleSongSelection,
             );
     }
 
@@ -1044,10 +1173,15 @@ class _TypeSelector extends StatelessWidget {
 
 /// 平台切换选择器。
 class _PlatformSelector extends StatelessWidget {
-  const _PlatformSelector({required this.platform, required this.onChanged});
+  const _PlatformSelector({
+    required this.platform,
+    required this.onChanged,
+    this.selectionAction,
+  });
 
   final _SearchPlatform platform;
   final ValueChanged<_SearchPlatform> onChanged;
+  final Widget? selectionAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1080,6 +1214,10 @@ class _PlatformSelector extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
+          ],
+          if (selectionAction case final action?) ...[
+            const Spacer(),
+            action,
           ],
         ],
       ),
@@ -1505,6 +1643,9 @@ class _SearchResults extends StatelessWidget {
     required this.auth,
     required this.player,
     required this.onViewArtist,
+    required this.selectionMode,
+    required this.selectedHashes,
+    required this.onToggleSelection,
     this.controller,
   });
 
@@ -1515,6 +1656,9 @@ class _SearchResults extends StatelessWidget {
   final AuthController auth;
   final PlayerController player;
   final void Function(Song song) onViewArtist;
+  final bool selectionMode;
+  final Set<String> selectedHashes;
+  final ValueChanged<Song>? onToggleSelection;
   final ScrollController? controller;
 
   @override
@@ -1533,6 +1677,12 @@ class _SearchResults extends StatelessWidget {
             final liked = isLiked(song);
             // 其他平台歌曲（如网易云）仅支持播放，不支持收藏等操作
             final isExternal = song.source != SongSource.kugou;
+            final hash = _searchSongHash(song);
+            final selectable = !isExternal && hash.isNotEmpty;
+            final toggleSelection = onToggleSelection;
+            final VoidCallback? onSelect = selectable && toggleSelection != null
+                ? () => toggleSelection(song)
+                : null;
             return AnimatedBuilder(
               animation: player,
               builder: (context, _) {
@@ -1540,7 +1690,7 @@ class _SearchResults extends StatelessWidget {
                 final activeColor = colorScheme.primary;
                 return InkWell(
                   borderRadius: BorderRadius.circular(AppRadius.lg),
-                  onTap: () => onPlay(song),
+                  onTap: selectionMode ? onSelect : () => onPlay(song),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     padding: const EdgeInsets.symmetric(
@@ -1555,6 +1705,14 @@ class _SearchResults extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
+                        if (selectionMode)
+                          Checkbox(
+                            value: selectedHashes.contains(hash),
+                            onChanged: onSelect == null
+                                ? null
+                                : (_) => onSelect(),
+                            visualDensity: VisualDensity.compact,
+                          ),
                         Stack(
                           children: [
                             SongArtwork(
@@ -1617,7 +1775,7 @@ class _SearchResults extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        if (!isExternal)
+                        if (!selectionMode && !isExternal)
                           IconButton(
                             onPressed: () => onLikeTap(song),
                             icon: Icon(
@@ -1631,7 +1789,7 @@ class _SearchResults extends StatelessWidget {
                             ),
                             visualDensity: VisualDensity.compact,
                           ),
-                        if (!isExternal)
+                        if (!selectionMode && !isExternal)
                           IconButton(
                             tooltip: '更多',
                             onPressed: () {

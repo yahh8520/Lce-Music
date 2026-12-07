@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../../config/app_config.dart';
 import '../design_tokens.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/player_controller.dart';
@@ -347,21 +349,15 @@ class CarLeftPlayerPanel extends StatelessWidget {
   Widget _buildHeader(BuildContext context, ColorScheme colorScheme) {
     return Row(
       children: [
-        Container(
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: colorScheme.primary.withValues(alpha: 0.15),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            Icons.music_note_rounded,
-            color: colorScheme.primary,
-            size: 18,
-          ),
+        Image.asset(
+          AppConfig.logoAsset,
+          width: 30,
+          height: 30,
+          excludeFromSemantics: true,
         ),
         const SizedBox(width: 8),
         Text(
-          'KA Music',
+          AppConfig.appName,
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w900,
                 color: colorScheme.onSurface,

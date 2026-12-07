@@ -48,7 +48,6 @@ android {
 
     defaultConfig {
         applicationId = customPackageName?.takeIf { it.isNotEmpty() } ?: "com.hoilai.mm.music"
-        manifestPlaceholders["appLabel"] = "KA Music"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // 不能用 flutter.minSdkVersion（CI 的 Flutter 3.47.1 解析为 24）：
@@ -96,7 +95,6 @@ android {
             if (customPackageName.isNullOrEmpty()) {
                 applicationIdSuffix = ".notificationtest"
             }
-            manifestPlaceholders["appLabel"] = "KA Music 测试版"
             isMinifyEnabled = false
         }
     }

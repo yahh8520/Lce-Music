@@ -690,7 +690,7 @@ class PlayerController extends ChangeNotifier {
     final intentSerial = _playbackIntentSerial;
     final requestSerial = _beginSourceChange(playbackIntent: intentSerial);
     debugPrint(
-      '[KA Music][playback] request=$requestSerial begin '
+      '[Lce Music][playback] request=$requestSerial begin '
       'incomingQueue=${queue?.length ?? 0}',
     );
     final isPlayingWithinCurrentQueue =
@@ -765,12 +765,12 @@ class PlayerController extends ChangeNotifier {
       String url;
       String? networkUrl;
       debugPrint(
-        '[KA Music][playback] request=$requestSerial local-lookup begin',
+        '[Lce Music][playback] request=$requestSerial local-lookup begin',
       );
       final local = await downloadController?.localPathFor(song, audioQuality);
       if (requestSerial != _playRequestSerial) return;
       debugPrint(
-        '[KA Music][playback] request=$requestSerial local-lookup complete '
+        '[Lce Music][playback] request=$requestSerial local-lookup complete '
         'found=${local != null}',
       );
       if (local != null) {
@@ -779,12 +779,12 @@ class PlayerController extends ChangeNotifier {
         url = song.id;
       } else {
         debugPrint(
-          '[KA Music][playback] request=$requestSerial url-resolve begin',
+          '[Lce Music][playback] request=$requestSerial url-resolve begin',
         );
         final playUrl = await _resolvePlayUrl(song);
         if (requestSerial != _playRequestSerial) return;
         debugPrint(
-          '[KA Music][playback] request=$requestSerial url-resolve complete '
+          '[Lce Music][playback] request=$requestSerial url-resolve complete '
           'empty=${playUrl.url.isEmpty}',
         );
         if (playUrl.url.isEmpty) {
@@ -804,12 +804,12 @@ class PlayerController extends ChangeNotifier {
       // setUrl/setAudioSource 不能并发执行。快速点击“下一曲”时，让已经开始的
       // 音源切换先安全结束，再由最后一次请求接管，避免旧请求反向覆盖新歌曲。
       debugPrint(
-        '[KA Music][playback] request=$requestSerial source-queue enter',
+        '[Lce Music][playback] request=$requestSerial source-queue enter',
       );
       await _serializeSourceChange(() async {
         if (requestSerial != _playRequestSerial) return;
         debugPrint(
-          '[KA Music][playback] request=$requestSerial source-load begin',
+          '[Lce Music][playback] request=$requestSerial source-load begin',
         );
         await _audioHandler.loadSong(
           song: song,
@@ -819,7 +819,7 @@ class PlayerController extends ChangeNotifier {
         );
         if (requestSerial != _playRequestSerial) return;
         debugPrint(
-          '[KA Music][playback] request=$requestSerial source-loaded '
+          '[Lce Music][playback] request=$requestSerial source-loaded '
           'local=${networkUrl == null}',
         );
 
@@ -838,7 +838,7 @@ class PlayerController extends ChangeNotifier {
         unawaited(_applyEqualizer());
         unawaited(_applyBassBoost());
         debugPrint(
-          '[KA Music][playback] request=$requestSerial started '
+          '[Lce Music][playback] request=$requestSerial started '
           'playing=${audioPlayer.playing} '
           'state=${audioPlayer.processingState.name}',
         );
@@ -853,7 +853,7 @@ class PlayerController extends ChangeNotifier {
       });
     } catch (error) {
       if (requestSerial != _playRequestSerial) return;
-      debugPrint('[KA Music][playback] request=$requestSerial failed: $error');
+      debugPrint('[Lce Music][playback] request=$requestSerial failed: $error');
       errorMessage = error.toString();
       unawaited(_audioHandler.pause());
       notifyListeners();
@@ -1049,7 +1049,7 @@ class PlayerController extends ChangeNotifier {
         );
         if (retryUrl.url.isNotEmpty) {
           debugPrint(
-            '[KA Music][smart-quality] ${audioQuality.badge} 失败，'
+            '[Lce Music][smart-quality] ${audioQuality.badge} 失败，'
             '已降级为 ${fallback.badge}',
           );
           return retryUrl;
@@ -2031,7 +2031,7 @@ class PlayerController extends ChangeNotifier {
     try {
       await audioPlayer.setVolume(target);
     } catch (error) {
-      debugPrint('[KA Music][playback] set volume failed: $error');
+      debugPrint('[Lce Music][playback] set volume failed: $error');
     }
   }
 
@@ -2858,7 +2858,7 @@ class PlayerController extends ChangeNotifier {
       await prefs.remove(_pendingListenTimeKey);
     } catch (error) {
       // 服务端失败不影响本地统计，只记录日志
-      debugPrint('[KA Music][listen-time] report failed: $error');
+      debugPrint('[Lce Music][listen-time] report failed: $error');
     } finally {
       _isReportingListenTime = false;
     }
@@ -3450,7 +3450,7 @@ class PlayerController extends ChangeNotifier {
       playbackIntent: autoPlay ? intentSerial : null,
     );
     debugPrint(
-      '[KA Music][playback] restore-request=$requestSerial begin '
+      '[Lce Music][playback] restore-request=$requestSerial begin '
       'autoPlay=$autoPlay',
     );
     climax = null;
@@ -3515,7 +3515,7 @@ class PlayerController extends ChangeNotifier {
       });
     } catch (e) {
       if (requestSerial == _playRequestSerial) {
-        debugPrint('[KA Music] Failed to prepare restored song: $e');
+        debugPrint('[Lce Music] Failed to prepare restored song: $e');
       }
     } finally {
       _finishSourceChange(requestSerial);

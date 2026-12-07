@@ -3,11 +3,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   const AppConfig._();
 
-  static const appName = 'KA Music';
-  static const appVersion = '3.4.1';
+  static const appName = 'Lce Music';
+  static const logoAsset = 'lib/assets/logo.png';
+  static const appVersion = '4.0.0';
 
-  /// 更新接口按语义版本编码比较，独立于 APK 的 versionCode。
-  static const appVersionCode = '341';
+  /// 旧更新记录未提供有效版本名时，用于比较接口的版本编码。
+  static const appVersionCode = '400';
 
   static const _defaultApiBaseUrl = 'https://music.api.hoilai.cn';
   static const _customBaseUrlKey = 'settings.custom_api_base_url';
@@ -25,7 +26,7 @@ class AppConfig {
   // ===== 缓存与下载配置 =====
   /// 数据缓存目录名 / 下载目录名 / 播放缓存目录名
   static const cacheDirName = 'ka_music_cache';
-  static const downloadDirName = 'KA Music';
+  static const downloadDirName = appName;
   static const playCacheDirName = 'ka_music_play_cache';
 
   /// 数据缓存 TTL（分级）

@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kgka_music_hl/controllers/auth_controller.dart';
-import 'package:kgka_music_hl/controllers/player_controller.dart';
-import 'package:kgka_music_hl/controllers/theme_controller.dart';
-import 'package:kgka_music_hl/models/music_models.dart';
-import 'package:kgka_music_hl/services/music_api.dart';
-import 'package:kgka_music_hl/services/search_ui_settings.dart';
-import 'package:kgka_music_hl/ui/pages/search_page.dart';
+import 'package:lce_music/controllers/auth_controller.dart';
+import 'package:lce_music/controllers/player_controller.dart';
+import 'package:lce_music/controllers/theme_controller.dart';
+import 'package:lce_music/models/music_models.dart';
+import 'package:lce_music/services/music_api.dart';
+import 'package:lce_music/services/search_ui_settings.dart';
+import 'package:lce_music/ui/pages/search_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api extends Fake implements MusicApi {

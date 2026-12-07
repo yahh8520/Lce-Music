@@ -15,7 +15,7 @@ class AboutPage extends StatefulWidget {
   const AboutPage({super.key, required this.api});
 
   static final Uri _repositoryUri = Uri.parse(
-    'https://github.com/umr-xiaomai/kgka_Music_hl',
+    'https://github.com/yahh8520/Lce-Music',
   );
 
   final MusicApi api;
@@ -152,7 +152,7 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                     _InfoLinkRow(
                       label: 'GitHub',
-                      value: 'umr-xiaomai/kgka_Music_hl',
+                      value: 'yahh8520/Lce-Music',
                       onTap: () => _openRepository(context),
                     ),
                   ],
@@ -227,7 +227,7 @@ class _AppLogo extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.xxl),
         child: Image.asset(
-          'lib/assets/logo.png',
+          AppConfig.logoAsset,
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) {
             return Container(
