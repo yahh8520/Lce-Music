@@ -85,7 +85,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
-  testWidgets('one swipe opens the queue and locate jumps to a distant track', (
+  testWidgets('the queue follows lyrics and locate jumps to a distant track', (
     tester,
   ) async {
     setScreen(tester);
@@ -107,6 +107,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final pages = find.byType(PageView);
+    await tester.drag(pages, const Offset(-365, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无歌词').hitTestable(), findsOneWidget);
     await tester.drag(pages, const Offset(-365, 0));
     await tester.pumpAndSettle();
     final queue = find.byType(PlayerQueueView);

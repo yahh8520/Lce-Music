@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import "package:audio_service/audio_service.dart";
 import 'package:flutter/material.dart';
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
+import 'package:just_audio/just_audio.dart';
 import "package:lce_music/controllers/player_controller.dart";
 import "package:lce_music/core/api_client.dart";
 import "package:lce_music/models/music_models.dart";
@@ -12,6 +14,39 @@ import "package:lce_music/services/music_api.dart";
 import "package:lce_music/services/music_audio_handler.dart";
 import 'package:lce_music/ui/pages/desktop_lyrics_settings_page.dart';
 import "package:shared_preferences/shared_preferences.dart";
+
+class _PlaybackStatePlayer extends Fake implements AudioPlayer {
+  final _states = StreamController<PlayerState>.broadcast(sync: true);
+  bool _playing = false;
+
+  void emitPlaying(bool value) {
+    _playing = value;
+    _states.add(PlayerState(value, ProcessingState.ready));
+  }
+
+  @override
+  Stream<PlayerState> get playerStateStream => _states.stream;
+  @override
+  Stream<PlaybackEvent> get playbackEventStream => const Stream.empty();
+  @override
+  Stream<Duration> get positionStream => const Stream.empty();
+  @override
+  Stream<Duration?> get durationStream => const Stream.empty();
+  @override
+  Stream<ProcessingState> get processingStateStream => const Stream.empty();
+  @override
+  Stream<int?> get androidAudioSessionIdStream => const Stream.empty();
+  @override
+  int? get androidAudioSessionId => null;
+  @override
+  Duration get position => Duration.zero;
+  @override
+  bool get playing => _playing;
+  @override
+  Future<void> setSpeed(double speed) async {}
+  @override
+  Future<void> dispose() => _states.close();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -96,6 +131,117 @@ void main() {
     expect(DesktopLyricsSettings.fromMap(settings.toMap()).displayLines, 3);
     expect(settings.copyWith(fontSize: 18).displayLines, 3);
   });
+
+  testWidgets('桌面歌词暂停满五秒隐藏，恢复播放后自动显示', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'settings.desktop_lyrics_enabled': true,
+    });
+    final client = ApiClient();
+    final audio = _PlaybackStatePlayer();
+    final player = PlayerController(
+      MusicApi(client),
+      MusicAudioHandler(player: audio),
+    );
+    await player.settingsRestored;
+    player.currentSong = const Song(
+      id: 'paused-lyrics',
+      hash: 'paused-lyrics',
+      title: '测试歌曲',
+      artist: '测试歌手',
+    );
+    audio.emitPlaying(true);
+    player.setAppForeground(false);
+    await tester.pump();
+    expect(lyricCalls, contains('show'));
+    lyricCalls.clear();
+
+    audio.emitPlaying(false);
+    await tester.pump(const Duration(seconds: 4));
+    audio.emitPlaying(false);
+    await tester.pump(const Duration(milliseconds: 999));
+    expect(lyricCalls, isNot(contains('hide')));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(lyricCalls.where((call) => call == 'hide'), hasLength(1));
+    expect(player.desktopLyricsEnabled, isTrue);
+
+    player.setAppForeground(true);
+    player.setAppForeground(false);
+    await tester.pump();
+    expect(lyricCalls, isNot(contains('show')));
+
+    await player.setDesktopLyricsPreviewVisible(true);
+    expect(lyricCalls, contains('show'));
+    await player.setDesktopLyricsPreviewVisible(false);
+    lyricCalls.clear();
+
+    audio.emitPlaying(true);
+    await tester.pump();
+    expect(lyricCalls.where((call) => call == 'show'), hasLength(1));
+    expect(lyricCalls, contains('updateLyrics'));
+
+    audio.emitPlaying(false);
+    await tester.pump(const Duration(seconds: 5));
+    await player.setDesktopLyricsEnabled(false);
+    lyricCalls.clear();
+    audio.emitPlaying(true);
+    await tester.pump();
+    expect(lyricCalls, isNot(contains('show')));
+
+    player.dispose();
+    client.close();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('短暂停顿不会隐藏，用户手动隐藏后续播不会弹出悬浮窗', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'settings.desktop_lyrics_enabled': true,
+    });
+    final client = ApiClient();
+    final audio = _PlaybackStatePlayer();
+    final player = PlayerController(
+      MusicApi(client),
+      MusicAudioHandler(player: audio),
+    );
+    await player.settingsRestored;
+    player.currentSong = const Song(
+      id: 'dismissed-lyrics',
+      hash: 'dismissed-lyrics',
+      title: '测试歌曲',
+      artist: '测试歌手',
+    );
+    audio.emitPlaying(true);
+    player.setAppForeground(false);
+    await tester.pump();
+    lyricCalls.clear();
+
+    audio.emitPlaying(false);
+    await tester.pump(const Duration(seconds: 4));
+    audio.emitPlaying(true);
+    await tester.pump(const Duration(seconds: 6));
+    expect(lyricCalls, isNot(contains('hide')));
+    expect(lyricCalls, isNot(contains('show')));
+
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          'kgka_music_hl/desktop_lyrics',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('onVisibilityChanged', {
+              'visible': false,
+              'userClosed': true,
+            }),
+          ),
+          (_) {},
+        );
+    audio.emitPlaying(false);
+    await tester.pump(const Duration(seconds: 5));
+    audio.emitPlaying(true);
+    await tester.pump();
+    expect(lyricCalls, isNot(contains('show')));
+    expect(player.isDesktopLyricsUserDismissed, isTrue);
+    player.dispose();
+    client.close();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('桌面歌词设置支持五档并立即更新暂停中的悬浮窗', (tester) async {
     SharedPreferences.setMockInitialValues({

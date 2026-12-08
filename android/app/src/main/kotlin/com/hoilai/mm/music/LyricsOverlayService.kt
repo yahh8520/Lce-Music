@@ -18,8 +18,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.Gravity
+import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -86,8 +86,6 @@ class LyricsOverlayService : Service() {
     private var karaokeView: KaraokeTextView? = null
     private var upcomingLyricViews = emptyList<TextView>()
     private var upcomingLyrics = emptyList<String>()
-    private var btnClose: ImageView? = null
-    private var btnLock: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isShowing = false
     private var isAppForeground = false
@@ -135,7 +133,8 @@ class LyricsOverlayService : Service() {
             }
             ACTION_HIDE -> {
                 hideOverlay()
-                stopSelf()
+                // 恢复播放可能已经排队请求显示，避免把较新的命令一起停止。
+                stopSelf(startId)
             }
             ACTION_UPDATE_KARAOKE -> {
                 val progress = intent.getFloatExtra(EXTRA_PROGRESS, 0f)
@@ -180,7 +179,7 @@ class LyricsOverlayService : Service() {
 
         karaokeView = view.findViewById(R.id.tv_current_lyric)
         val upcomingContainer = view.findViewById<LinearLayout>(R.id.upcoming_lyrics)
-        val rowMargin = (3 * resources.displayMetrics.density).toInt()
+        val rowMargin = (2 * resources.displayMetrics.density).toInt()
         upcomingLyricViews = List(MAX_DISPLAY_LINES - 1) {
             TextView(this).apply {
                 textSize = 12f
@@ -195,24 +194,6 @@ class LyricsOverlayService : Service() {
                 upcomingContainer.addView(this, params)
             }
         }
-        btnClose = view.findViewById(R.id.btn_close)
-        btnLock = view.findViewById(R.id.btn_lock)
-
-        btnClose?.setOnClickListener {
-            hideOverlay(userClosed = true)
-            stopSelf()
-        }
-
-        btnLock?.setOnClickListener {
-            // Toggle lock from overlay
-            isLocked = !isLocked
-            isPassthrough = isLocked // Lock auto-enables passthrough
-            saveSettings()
-            applySettings()
-            // Notify Flutter side
-            notifySettingsChanged()
-        }
-
         applySettings()
 
         val params = WindowManager.LayoutParams(
@@ -301,11 +282,19 @@ class LyricsOverlayService : Service() {
                         val duration = SystemClock.uptimeMillis() - downTime
                         val dx = abs(event.rawX - initialTouchX)
                         val dy = abs(event.rawY - initialTouchY)
-                        if (duration < 400 && dx < 20 && dy < 20) {
-                            openApp()
-                            true
-                        } else {
-                            false
+                        when {
+                            dx >= 20 || dy >= 20 -> false
+                            duration >= ViewConfiguration.getLongPressTimeout() -> {
+                                // 只隐藏本次悬浮窗，保留桌面歌词的总开关。
+                                hideOverlay(userClosed = true)
+                                stopSelf()
+                                true
+                            }
+                            duration < 400 -> {
+                                openApp()
+                                true
+                            }
+                            else -> false
                         }
                     } else {
                         false
@@ -445,20 +434,6 @@ class LyricsOverlayService : Service() {
             upcomingLyricViews.forEach { it.setTextColor(upcomingColor) }
             renderUpcomingLyrics()
 
-            // Lock state: hide buttons when locked (compact mode)
-            if (isLocked) {
-                btnClose?.visibility = View.GONE
-                btnLock?.visibility = View.VISIBLE
-                btnLock?.setImageResource(android.R.drawable.ic_lock_idle_lock)
-                btnLock?.alpha = 0.4f
-            } else {
-                btnClose?.visibility = View.VISIBLE
-                btnLock?.visibility = View.VISIBLE
-                btnLock?.setImageResource(android.R.drawable.ic_lock_lock)
-
-                btnLock?.alpha = 0.7f
-            }
-
             // Touch flags
             if (isShowing) {
                 layoutParams?.let { lp ->
@@ -469,15 +444,6 @@ class LyricsOverlayService : Service() {
                 }
             }
         }
-    }
-
-    private fun notifySettingsChanged() {
-        // Broadcast settings change so Flutter side can update its state
-        val intent = Intent("com.hoilai.mm.music.LYRICS_SETTINGS_CHANGED")
-        intent.putExtra(EXTRA_LOCKED, isLocked)
-        intent.putExtra(EXTRA_PASSTHROUGH, isPassthrough)
-        intent.setPackage(packageName)
-        sendBroadcast(intent)
     }
 
     private fun loadSettings() {
@@ -515,8 +481,6 @@ class LyricsOverlayService : Service() {
         karaokeView = null
         upcomingLyricViews = emptyList()
         upcomingLyrics = emptyList()
-        btnClose = null
-        btnLock = null
         layoutParams = null
         isShowing = false
         notifyVisibilityChanged(visible = false, userClosed = userClosed)
