@@ -441,7 +441,7 @@ void main() {
       MediaControl.skipToNext.label,
       "开启桌面歌词",
     ]);
-    expect(state.androidCompactActionIndices, [1, 2, 3]);
+    expect(state.androidCompactActionIndices, [0, 1, 2]);
 
     await handler.customAction(favorite.name, favorite.extras);
     expect(handler.playbackState.value.controls.first.label, "从我喜欢移除");

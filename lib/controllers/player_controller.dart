@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -268,7 +269,7 @@ class PlayerController extends ChangeNotifier {
       onNext: next,
       onPrevious: previous,
       onPause: _cancelAutomaticResume,
-      onPlay: play,
+      onPlay: _playFromSystemControls,
     );
     _desktopLyrics.setVisibilityChangedHandler(_handleDesktopLyricsVisibility);
     _positionSub = audioPlayer.positionStream.listen((value) {
@@ -482,6 +483,7 @@ class PlayerController extends ChangeNotifier {
   bool get _mixesAndroidAudio =>
       supportsConcurrentAudio && !audioInterruptionEnabled;
   bool _androidFocusNeedsRenewal = false;
+  static const _mediaControls = MethodChannel('kgka_music_hl/media_controls');
 
   bool autoResumeAfterInterruption = true;
   bool autoPlayOnDeviceConnected = false;
@@ -924,6 +926,7 @@ class PlayerController extends ChangeNotifier {
     required int expectedIntent,
     int? expectedRequest,
     bool allowDuringInterruption = false,
+    bool fromSystemControls = false,
   }) async {
     await _audioSessionReady;
     // A disconnect may arrive while a song URL or source is still loading.
@@ -937,9 +940,17 @@ class PlayerController extends ChangeNotifier {
             !allowDuringInterruption);
     if (!canStart()) return;
     if (supportsConcurrentAudio) {
-      final granted = await _serializeAndroidFocusChange(
-        () async => canStart() && await _requestAndroidAudioFocus(),
-      );
+      final granted = await _serializeAndroidFocusChange(() async {
+        if (!canStart()) return false;
+        if (await _requestAndroidAudioFocus()) return true;
+        // Android 15 起，后台申请焦点需要前台服务。仅为主动的系统播放命令
+        // 尝试恢复播放服务，等待期间收到暂停或切歌时撤销这次请求。
+        if (!fromSystemControls || _isAppForeground || !canStart()) {
+          return false;
+        }
+        final restored = await _restorePlaybackForeground();
+        return restored && canStart() && await _requestAndroidAudioFocus();
+      });
       if (!canStart()) return;
       if (!granted) throw StateError('暂时无法取得音频焦点，请稍后重试');
     }
@@ -1529,7 +1540,13 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> togglePlay() async {
+  Future<void> togglePlay() => _togglePlay();
+
+  Future<void> _playFromSystemControls() async {
+    if (!audioPlayer.playing) await _togglePlay(fromSystemControls: true);
+  }
+
+  Future<void> _togglePlay({bool fromSystemControls = false}) async {
     final song = currentSong;
     if (_netEasePlaybackFailed && song != null && !audioPlayer.playing) {
       // 取址失败后重试当前歌曲，避免继续播放引擎里残留的上一首。
@@ -1551,13 +1568,21 @@ class PlayerController extends ChangeNotifier {
         _completedPlayRequest = null;
       }
       try {
-        await _startPlayback(expectedIntent: intentSerial);
+        await _startPlayback(
+          expectedIntent: intentSerial,
+          fromSystemControls: fromSystemControls,
+        );
       } catch (error) {
         if (intentSerial != _playbackIntentSerial) return;
         errorMessage = error.toString();
         _netEasePlaybackFailed = song?.source == SongSource.netease;
         debugPrint('[Lce Music][playback] resume failed: $error');
         notifyListeners();
+        if (fromSystemControls &&
+            supportsConcurrentAudio &&
+            !_isAppForeground) {
+          await _showBackgroundResumeFailure();
+        }
       }
     }
   }
@@ -2229,6 +2254,35 @@ class PlayerController extends ChangeNotifier {
       }
     } catch (error) {
       debugPrint('[Lce Music][playback] update audio focus failed: $error');
+    }
+  }
+
+  Future<bool> _restorePlaybackForeground() async {
+    try {
+      return await _mediaControls.invokeMethod<bool>(
+            'restorePlaybackForeground',
+          ) ??
+          false;
+    } on PlatformException catch (error) {
+      debugPrint(
+        '[Lce Music][playback] restore foreground failed: ${error.code}',
+      );
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> _showBackgroundResumeFailure() async {
+    try {
+      await _mediaControls.invokeMethod<void>(
+        'showFeedback',
+        '暂时无法从通知栏继续播放，请回到应用后重试',
+      );
+    } on PlatformException catch (error) {
+      debugPrint('[Lce Music][playback] media feedback failed: ${error.code}');
+    } on MissingPluginException {
+      // 原生反馈不可用时保留应用内错误和日志。
     }
   }
 
