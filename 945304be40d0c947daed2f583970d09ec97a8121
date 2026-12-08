@@ -1,0 +1,63 @@
+android/app/src/main/kotlin/com/hoilai/mm/music/MainActivity.kt
+  ae1b112cb0c21430 30,143-145
+lib/services/music_audio_handler.dart
+  ae1b112cb0c21430 449-450
+test/desktop_lyrics_test.dart
+  ae1b112cb0c21430 444
+android/app/src/main/java/com/ryanheise/audioservice/PlaybackForegroundRecovery.java
+  ae1b112cb0c21430 1-54
+test/audio_interruption_test.dart
+  1bf01d90b0431221 6,319,347,435-497
+  ae1b112cb0c21430 320-321
+lib/controllers/player_controller.dart
+  ae1b112cb0c21430 10,272,486,929,943-953,1543-1549,1571-1574,1581-1585,2260-2285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "945304be40d0c947daed2f583970d09ec97a8121",
+  "prompts": {
+    "1bf01d90b0431221": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2550e-7060-7590-8bcc-31441ca4b996",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 0,
+      "total_deletions": 0,
+      "accepted_lines": 137,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/46a3b075ea7bc9dc002eaa7763501f6a11823a24428b4c4815bf12d6314a7b7a",
+      "token_usage": {
+        "input_tokens": 2855350,
+        "output_tokens": 378056,
+        "cache_read_tokens": 204345728,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    },
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 187,
+      "total_deletions": 76,
+      "accepted_lines": 187,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/e136ffa15f5702f187c1938332b78f04bc4c251ad14539a37efa7b79b9a9220e",
+      "token_usage": {
+        "input_tokens": 2471528,
+        "output_tokens": 389946,
+        "cache_read_tokens": 218965888,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
