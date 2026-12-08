@@ -1,0 +1,33 @@
+android/app/src/main/kotlin/com/hoilai/mm/music/LyricsOverlayService.kt
+  ae1b112cb0c21430 21,181,284-296
+android/app/src/main/res/layout/overlay_lyrics.xml
+  ae1b112cb0c21430 2,5-6,8-11,14-18,20-21,23,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "bf2974ad1be3ecfd7d7e81d5129554a063a0099a",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 31,
+      "total_deletions": 107,
+      "accepted_lines": 31,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/b8757cc5f060dc11b20e6cf97d847a63c944bfe84fe1aadd5323218847240c50",
+      "token_usage": {
+        "input_tokens": 2185324,
+        "output_tokens": 329122,
+        "cache_read_tokens": 180038784,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
