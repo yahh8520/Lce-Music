@@ -118,6 +118,9 @@ configurations.all {
 }
 
 dependencies {
+    // 续播桥接调用 audio_service 继承的服务方法，应用编译时需要 AndroidX Media。
+    implementation("androidx.media:media:1.7.0")
+
     // SuperLyricApi（https://github.com/HChenX/SuperLyricApi 3.4）
     // AAR 通过 JitPack 发布。JitPack 是"首次请求时才在服务器端懒构建"，
     // 所以把该依赖标记为 `changing = true`，配合上面的
