@@ -43,6 +43,29 @@ class _TestDownloads extends DownloadController {
   final List<DownloadEntry> downloadEntries;
 }
 
+class _TestPlayer extends PlayerController {
+  _TestPlayer(MusicApi api) : super(api, MusicAudioHandler());
+
+  final transportActions = <String>[];
+
+  @override
+  Future<void> previous() async {
+    transportActions.add('previous');
+  }
+
+  @override
+  Future<void> togglePlay() async {
+    transportActions.add(isPlaying ? 'pause' : 'play');
+    isPlaying = !isPlaying;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> next() async {
+    transportActions.add('next');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channels = [
@@ -57,7 +80,7 @@ void main() {
 
   late MusicApi api;
   late _TestAuth auth;
-  late PlayerController player;
+  late _TestPlayer player;
   late ThemeController theme;
 
   setUp(() async {
@@ -77,7 +100,7 @@ void main() {
     final client = ApiClient();
     api = MusicApi(client);
     auth = _TestAuth(api);
-    player = PlayerController(api, MusicAudioHandler());
+    player = _TestPlayer(api);
     theme = ThemeController();
     await player.settingsRestored;
     addTearDown(() {
@@ -92,10 +115,10 @@ void main() {
     WidgetTester tester,
     Widget home, {
     bool carMode = false,
+    Size? viewport,
   }) async {
-    tester.view.physicalSize = carMode
-        ? const Size(1280, 800)
-        : const Size(430, 900);
+    tester.view.physicalSize =
+        viewport ?? (carMode ? const Size(1280, 800) : const Size(430, 900));
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -121,7 +144,7 @@ void main() {
         await tester.tap(find.bySemanticsLabel('打开歌词页'));
         await tester.pumpAndSettle();
         final pages = tester.widget<PageView>(find.byType(PageView));
-        expect(pages.controller?.page, 2.0);
+        expect(pages.controller?.page, 1.0);
       }
 
       for (var step = 0; step < 5; step++) {
@@ -179,6 +202,85 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('依次滑动播放主页、歌词、播放队列，歌词页可直接控制播放', (tester) async {
+    player.currentSong = _song;
+    player.lyrics = const [LyricLine(time: Duration.zero, text: '第一句歌词')];
+    await pumpPage(tester, PlayerPage(player: player, auth: auth));
+
+    final pageView = find.byType(PageView);
+    final controller = tester.widget<PageView>(pageView).controller!;
+    final lyrics = find.byKey(const PageStorageKey('lyric-player-page'));
+    Finder lyricButton(String label) =>
+        find.descendant(of: lyrics, matching: find.byTooltip(label));
+
+    expect(controller.page, 0);
+    await tester.fling(pageView, const Offset(-310, 0), 900);
+    await tester.pumpAndSettle();
+    expect(controller.page, 1);
+    final orderedButtons = ['查看评论', '上一首', '播放', '下一首']
+        .map((label) => tester.getCenter(lyricButton(label)))
+        .toList();
+    expect(orderedButtons.map((point) => point.dy).toSet(), hasLength(1));
+    expect(
+      orderedButtons.map((point) => point.dx),
+      orderedEquals(orderedButtons.map((point) => point.dx).toList()..sort()),
+    );
+
+    await tester.tap(lyricButton('上一首'));
+    await tester.tap(lyricButton('播放'));
+    await tester.pump();
+    expect(lyricButton('暂停'), findsOneWidget);
+    await tester.tap(lyricButton('暂停'));
+    await tester.tap(lyricButton('下一首'));
+    await tester.pumpAndSettle();
+    expect(lyricButton('播放'), findsOneWidget);
+    expect(player.transportActions, ['previous', 'play', 'pause', 'next']);
+    expect(controller.page, 1);
+
+    await tester.fling(pageView, const Offset(-310, 0), 900);
+    await tester.pumpAndSettle();
+    expect(controller.page, 2);
+    expect(find.text('播放队列为空').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('播放封面'));
+    await tester.pumpAndSettle();
+    expect(controller.page, 0);
+    await tester.tap(find.byTooltip('播放列表').hitTestable());
+    await tester.pumpAndSettle();
+    expect(controller.page, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('窄屏歌词页的播放按钮成组换行，歌词模式仍可点击', (tester) async {
+    player.currentSong = _song;
+    player.lyrics = const [
+      LyricLine(time: Duration.zero, text: '歌词', translation: '翻译'),
+    ];
+    await pumpPage(
+      tester,
+      PlayerPage(player: player, auth: auth),
+      viewport: const Size(240, 360),
+    );
+    await tester.tap(find.byTooltip('歌词'));
+    await tester.pumpAndSettle();
+
+    final lyrics = find.byKey(const PageStorageKey('lyric-player-page'));
+    Finder button(String label) =>
+        find.descendant(of: lyrics, matching: find.byTooltip(label));
+    final comments = tester.getCenter(button('查看评论'));
+    final previous = tester.getCenter(button('上一首'));
+    expect(previous.dy, greaterThan(comments.dy));
+    expect(tester.getCenter(button('播放')).dy, previous.dy);
+    expect(tester.getCenter(button('下一首')).dy, previous.dy);
+    final displayMode = button('切换歌词模式（当前：歌词 + 翻译）');
+    expect(displayMode.hitTestable(), findsOneWidget);
+    await tester.tap(displayMode);
+    await tester.pumpAndSettle();
+    expect(button('切换歌词模式（当前：仅歌词）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('下载默认最新在前，切换升序后旧记录和同时间歌曲保持顺序', (tester) async {
     DownloadEntry entry(String title, DateTime? time) {

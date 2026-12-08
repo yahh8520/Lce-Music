@@ -210,8 +210,8 @@ SongSheetAction _addPlayingSongAction(
 
 class _PlayerBodyState extends State<_PlayerBody> {
   static const _posterPage = 0;
-  static const _queuePage = 1;
-  static const _lyricPage = 2;
+  static const _lyricPage = 1;
+  static const _queuePage = 2;
 
   final _pageController = PageController();
   var _page = 0;
@@ -309,6 +309,15 @@ class _PlayerBodyState extends State<_PlayerBody> {
                                       _page == _posterPage || _pageScrolling,
                                   isWatch: isWatch,
                                 ),
+                                _LyricPlayerPage(
+                                  key: const PageStorageKey(
+                                    'lyric-player-page',
+                                  ),
+                                  player: widget.player,
+                                  song: widget.song,
+                                  isPageVisible: _lyricPageVisible,
+                                  isWatch: isWatch,
+                                ),
                                 Theme(
                                   data: ThemeData.dark(useMaterial3: true),
                                   child: Material(
@@ -321,15 +330,6 @@ class _PlayerBodyState extends State<_PlayerBody> {
                                       auth: widget.auth,
                                     ),
                                   ),
-                                ),
-                                _LyricPlayerPage(
-                                  key: const PageStorageKey(
-                                    'lyric-player-page',
-                                  ),
-                                  player: widget.player,
-                                  song: widget.song,
-                                  isPageVisible: _lyricPageVisible,
-                                  isWatch: isWatch,
                                 ),
                               ],
                             ),
@@ -2211,6 +2211,8 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
       widget.player.lyrics,
       _displayMode,
     );
+    final buttonSize = widget.isWatch ? 30.0 : null;
+    final gap = widget.isWatch ? 4.0 : 8.0;
 
     return Padding(
       padding: widget.isWatch
@@ -2235,9 +2237,9 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
               compact: widget.isWatch,
             ),
           ),
-          // 字体大小调节按钮（左侧底部，左对齐）
           Positioned(
             left: 0,
+            right: 0,
             bottom: widget.isWatch ? 2 : 16,
             child: AnimatedOpacity(
               opacity: _showBottomControls ? 1.0 : 0.0,
@@ -2245,33 +2247,92 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
               child: IgnorePointer(
                 ignoring: !_showBottomControls,
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _GlassIconButton(
-                      tooltip: '缩小歌词',
-                      size: widget.isWatch ? 30 : null,
-                      onPressed: _lyricScale > _minLyricScale
-                          ? () => _setLyricScale(_lyricScale - 0.1)
-                          : null,
-                      icon: Icons.text_decrease_rounded,
+                    Expanded(
+                      // 窄屏整组换行，让播放与切歌按钮始终排在一起。
+                      child: Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: gap,
+                            children: [
+                              _GlassIconButton(
+                                tooltip: '缩小歌词',
+                                size: buttonSize,
+                                onPressed: _lyricScale > _minLyricScale
+                                    ? () => _setLyricScale(_lyricScale - 0.1)
+                                    : null,
+                                icon: Icons.text_decrease_rounded,
+                              ),
+                              _GlassIconButton(
+                                tooltip: '放大歌词',
+                                size: buttonSize,
+                                onPressed: _lyricScale < _maxLyricScale
+                                    ? () => _setLyricScale(_lyricScale + 0.1)
+                                    : null,
+                                icon: Icons.text_increase_rounded,
+                              ),
+                              if (supportsComments(widget.song))
+                                _GlassIconButton(
+                                  tooltip: '查看评论',
+                                  size: buttonSize,
+                                  onPressed: () =>
+                                      openCommentPage(context, widget.song),
+                                  icon: Icons.comment_outlined,
+                                ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: gap,
+                            children: [
+                              _GlassIconButton(
+                                tooltip: '上一首',
+                                size: buttonSize,
+                                onPressed: widget.player.previous,
+                                icon: Icons.skip_previous_rounded,
+                              ),
+                              ListenableBuilder(
+                                listenable: widget.player,
+                                builder: (context, _) {
+                                  final playing = widget.player.isPlaying;
+                                  return _GlassIconButton(
+                                    tooltip: playing ? '暂停' : '播放',
+                                    size: buttonSize,
+                                    onPressed: widget.player.togglePlay,
+                                    icon: playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  );
+                                },
+                              ),
+                              _GlassIconButton(
+                                tooltip: '下一首',
+                                size: buttonSize,
+                                onPressed: widget.player.next,
+                                icon: Icons.skip_next_rounded,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                    SizedBox(width: widget.isWatch ? 4 : 8),
-                    _GlassIconButton(
-                      tooltip: '放大歌词',
-                      size: widget.isWatch ? 30 : null,
-                      onPressed: _lyricScale < _maxLyricScale
-                          ? () => _setLyricScale(_lyricScale + 0.1)
-                          : null,
-                      icon: Icons.text_increase_rounded,
-                    ),
-                    // 歌词页也放一个评论入口，避免必须滑回封面页才能看评论。
-                    if (supportsComments(widget.song)) ...[
-                      SizedBox(width: widget.isWatch ? 4 : 8),
+                    if (canToggleLyricDisplayMode) ...[
+                      SizedBox(width: gap),
                       _GlassIconButton(
-                        tooltip: '查看评论',
-                        size: widget.isWatch ? 30 : null,
-                        onPressed: () => openCommentPage(context, widget.song),
-                        icon: Icons.comment_outlined,
+                        tooltip: '切换歌词模式（当前：${_lyricDisplayModeLabel(displayMode)}）',
+                        size: buttonSize,
+                        onPressed: _toggleLyricDisplayMode,
+                        icon: switch (displayMode) {
+                          _LyricDisplayMode.lyricsWithTranslation =>
+                            Icons.translate_rounded,
+                          _LyricDisplayMode.lyricsWithRomanization =>
+                            Icons.record_voice_over_rounded,
+                          _LyricDisplayMode.lyricsOnly => Icons.lyrics_rounded,
+                        },
                       ),
                     ],
                   ],
@@ -2279,30 +2340,6 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
               ),
             ),
           ),
-          if (canToggleLyricDisplayMode)
-            Positioned(
-              right: 0,
-              bottom: widget.isWatch ? 2 : 16,
-              child: AnimatedOpacity(
-                opacity: _showBottomControls ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 200),
-                child: IgnorePointer(
-                  ignoring: !_showBottomControls,
-                  child: _GlassIconButton(
-                    tooltip: '切换歌词模式（当前：${_lyricDisplayModeLabel(displayMode)}）',
-                    size: widget.isWatch ? 30 : null,
-                    onPressed: _toggleLyricDisplayMode,
-                    icon: switch (displayMode) {
-                      _LyricDisplayMode.lyricsWithTranslation =>
-                        Icons.translate_rounded,
-                      _LyricDisplayMode.lyricsWithRomanization =>
-                        Icons.record_voice_over_rounded,
-                      _LyricDisplayMode.lyricsOnly => Icons.lyrics_rounded,
-                    },
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -3148,7 +3185,7 @@ class _PageDots extends StatelessWidget {
     this.compact = false,
   });
 
-  static const _labels = ['播放封面', '播放队列', '歌词'];
+  static const _labels = ['播放封面', '歌词', '播放队列'];
   final int page;
   final ValueChanged<int> onSelected;
   final bool compact;
