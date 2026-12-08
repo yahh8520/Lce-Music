@@ -133,7 +133,8 @@ class LyricsOverlayService : Service() {
             }
             ACTION_HIDE -> {
                 hideOverlay()
-                stopSelf()
+                // 恢复播放可能已经排队请求显示，避免把较新的命令一起停止。
+                stopSelf(startId)
             }
             ACTION_UPDATE_KARAOKE -> {
                 val progress = intent.getFloatExtra(EXTRA_PROGRESS, 0f)

@@ -296,6 +296,7 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
     });
     _stateSub = audioPlayer.playerStateStream.listen((value) {
+      final playbackChanged = isPlaying != value.playing;
       isPlaying = value.playing;
       isBuffering =
           value.processingState == ProcessingState.loading ||
@@ -304,7 +305,11 @@ class PlayerController extends ChangeNotifier {
         _setPositionBase(audioPlayer.position, playing: isPlaying);
       }
       _syncListeningTimeTracker();
-      _syncDesktopPlayState();
+      if (playbackChanged && isDesktopLyricsSupported) {
+        _handleDesktopLyricsPlaybackChanged();
+      } else {
+        _syncDesktopPlayState();
+      }
       _syncBluetoothLyricsFromPosition();
       notifyListeners();
     });
@@ -410,8 +415,10 @@ class PlayerController extends ChangeNotifier {
   int? _completedPlayRequest;
   bool _isAppForeground = true;
   bool _desktopLyricsPreviewVisible = false;
+  Timer? _desktopLyricsPauseTimer;
+  bool _desktopLyricsHiddenWhilePaused = false;
 
-  /// 用户是否在本次后台运行中主动点击悬浮窗“关闭”按钮临时关闭了桌面歌词。
+  /// 用户是否在本次后台运行中手动隐藏了桌面歌词。
   /// 当用户再次“点开软件”（应用回到前台）时，会自动重置为 false，
   /// 使得桌面歌词重新“自启动”，而不会因为临时关闭悬浮窗而永久关闭设置开关。
   bool _desktopLyricsUserDismissed = false;
@@ -2254,8 +2261,41 @@ class PlayerController extends ChangeNotifier {
     return desktopLyricsEnabled &&
         (_desktopLyricsPreviewVisible ||
             (!_desktopLyricsUserDismissed &&
+                !_desktopLyricsHiddenWhilePaused &&
                 currentSong != null &&
                 !_isAppForeground));
+  }
+
+  void _handleDesktopLyricsPlaybackChanged() {
+    if (isPlaying) {
+      _desktopLyricsPauseTimer?.cancel();
+      _desktopLyricsPauseTimer = null;
+      final wasHidden = _desktopLyricsHiddenWhilePaused;
+      _desktopLyricsHiddenWhilePaused = false;
+      if (wasHidden &&
+          _shouldShowDesktopLyrics &&
+          !_desktopLyricsPreviewVisible) {
+        unawaited(_syncDesktopLyricsVisibility());
+        return;
+      }
+    } else {
+      _scheduleDesktopLyricsPauseHide();
+    }
+    _syncDesktopPlayState();
+  }
+
+  /// 从暂停开始计时，避免缓冲状态、前后台切换等重复事件推迟隐藏。
+  void _scheduleDesktopLyricsPauseHide() {
+    if (_desktopLyricsPauseTimer != null || _desktopLyricsHiddenWhilePaused) {
+      return;
+    }
+    _desktopLyricsPauseTimer = Timer(const Duration(seconds: 5), () {
+      _desktopLyricsPauseTimer = null;
+      final hideOverlay =
+          !_desktopLyricsPreviewVisible && _shouldShowDesktopLyrics;
+      _desktopLyricsHiddenWhilePaused = true;
+      if (hideOverlay) unawaited(_syncDesktopLyricsVisibility());
+    });
   }
 
   Future<void> _syncDesktopLyricsVisibility() async {
@@ -2266,6 +2306,11 @@ class PlayerController extends ChangeNotifier {
 
     final song = currentSong;
     if (song == null) return;
+    if (isDesktopLyricsSupported &&
+        !isPlaying &&
+        !_desktopLyricsPreviewVisible) {
+      _scheduleDesktopLyricsPauseHide();
+    }
     final shown = await _desktopLyrics.show(
       title: song.title,
       artist: song.artist,
@@ -2599,7 +2644,7 @@ class PlayerController extends ChangeNotifier {
     if (!userClosed) {
       return;
     }
-    // 用户在桌面歌词悬浮窗点击“关闭”按钮：仅临时隐藏本次后台悬浮窗，
+    // 用户长按桌面歌词临时隐藏本次后台悬浮窗，
     // 不修改持久化设置开关 desktopLyricsEnabled，保证下次“点开软件自启动”。
     _desktopLyricsUserDismissed = true;
     _desktopLyricsPreviewVisible = false;
@@ -3191,6 +3236,7 @@ class PlayerController extends ChangeNotifier {
     _queueSaveTimer?.cancel();
     _playCacheTimer?.cancel();
     _bluetoothAnnounceTimer?.cancel();
+    _desktopLyricsPauseTimer?.cancel();
     _autoResumeTimer?.cancel();
     _sleepTimer?.cancel();
     _positionSub.cancel();
