@@ -2843,7 +2843,12 @@ class _Progress extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                formatDuration(player.duration),
+                switch (player.netEaseTrialDuration) {
+                  final trial? when trial > Duration.zero =>
+                    '仅试听 ${formatDuration(trial)}',
+                  _? => '仅试听',
+                  null => formatDuration(player.duration),
+                },
                 style: TextStyle(
                   color: textColor,
                   fontSize: compact ? 12 : null,

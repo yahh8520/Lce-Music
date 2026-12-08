@@ -32,6 +32,7 @@ class Toast {
     String message, {
     ToastType type = ToastType.info,
     Duration duration = const Duration(seconds: 2),
+    ({String label, VoidCallback onPressed})? action,
   }) {
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) return;
@@ -39,16 +40,28 @@ class Toast {
     _dismissTimer?.cancel();
     _currentEntry?.remove();
 
-    final entry = OverlayEntry(
+    late final OverlayEntry entry;
+    void dismiss() {
+      if (!identical(_currentEntry, entry)) return;
+      _dismissTimer?.cancel();
+      entry.remove();
+      _currentEntry = null;
+    }
+
+    entry = OverlayEntry(
       builder: (context) => _ToastView(
         message: message,
         type: type,
-        onDismissed: () {
-          if (_currentEntry != null) {
-            _currentEntry?.remove();
-            _currentEntry = null;
-          }
-        },
+        onDismissed: dismiss,
+        action: action == null
+            ? null
+            : (
+                label: action.label,
+                onPressed: () {
+                  dismiss();
+                  action.onPressed();
+                },
+              ),
       ),
     );
     _currentEntry = entry;
@@ -90,11 +103,13 @@ class _ToastView extends StatefulWidget {
     required this.message,
     required this.type,
     required this.onDismissed,
+    this.action,
   });
 
   final String message;
   final ToastType type;
   final VoidCallback onDismissed;
+  final ({String label, VoidCallback onPressed})? action;
 
   @override
   State<_ToastView> createState() => _ToastViewState();
@@ -189,23 +204,34 @@ class _ToastViewState extends State<_ToastView>
                         ),
                       ],
                     ),
-                    child: Row(
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Icon(icon, size: 20, color: accentColor),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(
-                            widget.message,
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  color: isDark
-                                      ? Colors.white
-                                      : const Color(0xFF1A1F2B),
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.35,
-                                ),
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(icon, size: 20, color: accentColor),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                widget.message,
+                                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                      color: isDark
+                                          ? Colors.white
+                                          : const Color(0xFF1A1F2B),
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.35,
+                                    ),
+                              ),
+                            ),
+                          ],
                         ),
+                        if (widget.action case final action?)
+                          TextButton(
+                            onPressed: action.onPressed,
+                            child: Text(action.label),
+                          ),
                       ],
                     ),
                   ),

@@ -123,6 +123,8 @@ class _Handler extends Fake implements MusicAudioHandler {
   void Function()? _onPause;
   Future<void> Function()? _onPlay;
   int automaticPlays = 0;
+  String? loadedUrl;
+  Duration? lastSeek;
   Completer<void>? sourceLoad;
   Completer<void>? pendingSeek;
   Completer<void>? pendingPlay;
@@ -138,12 +140,14 @@ class _Handler extends Fake implements MusicAudioHandler {
   }) async {
     await sourceLoad?.future;
     loadedSong = song;
+    loadedUrl = url;
     audioPlayer.setProcessingState(ProcessingState.ready);
   }
 
   @override
   Future<void> seek(Duration position) async {
     await pendingSeek?.future;
+    lastSeek = position;
     audioPlayer.setProcessingState(ProcessingState.ready);
   }
 
@@ -237,6 +241,19 @@ class _HomePlayer extends ChangeNotifier implements PlayerController {
 }
 
 class _Api extends Fake implements MusicApi {
+  PlayUrl? netEaseUrl;
+  final netEaseQualities = <AudioQuality>[];
+
+  @override
+  Future<PlayUrl> netEaseSongUrl(
+    Song song, {
+    required AudioQuality quality,
+  }) async {
+    netEaseQualities.add(quality);
+    return netEaseUrl ??
+        PlayUrl(url: 'https://example.test/audio.mp3', hash: song.hash);
+  }
+
   Completer<List<Song>>? recommendations;
   Completer<PlayUrl>? url;
   Completer<DailyRecommend>? daily;
@@ -636,6 +653,53 @@ void main() {
     hash: 'LOCAL_C',
     source: SongSource.netease,
   );
+
+  test('网易云播放和切换音质共用网关并刷新试听时长', () async {
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/trial.mp3',
+      hash: 'LOCAL_A',
+      trialDuration: Duration(seconds: 30),
+    );
+    await player.playSong(localA);
+    expect(handler.loadedUrl, 'https://example.test/trial.mp3');
+    expect(player.netEaseTrialDuration, const Duration(seconds: 30));
+
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/full.flac',
+      hash: 'LOCAL_A',
+    );
+    await player.setAudioQuality(AudioQuality.lossless, reloadCurrent: true);
+    expect(api.netEaseQualities, [AudioQuality.standard, AudioQuality.lossless]);
+    expect(handler.loadedUrl, 'https://example.test/full.flac');
+    expect(player.netEaseTrialDuration, isNull);
+    expect(player.netEasePlaybackFailed, isFalse);
+
+    await player.seek(const Duration(seconds: 90));
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/trial.mp3',
+      hash: 'LOCAL_A',
+      trialDuration: Duration(seconds: 30),
+    );
+    await player.setAudioQuality(AudioQuality.high, reloadCurrent: true);
+    expect(handler.lastSeek, Duration.zero);
+  });
+
+  test('网易云取址失败后重新播放不使用上一首音源', () async {
+    await player.playSong(localB);
+    api.netEaseUrl = const PlayUrl(url: '', hash: 'LOCAL_A');
+    await player.playSong(localA);
+    expect(player.netEasePlaybackFailed, isTrue);
+    expect(handler.loadedSong, same(localB));
+
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/retry.mp3',
+      hash: 'LOCAL_A',
+    );
+    await player.togglePlay();
+    expect(handler.loadedSong, same(localA));
+    expect(handler.loadedUrl, 'https://example.test/retry.mp3');
+    expect(player.netEasePlaybackFailed, isFalse);
+  });
 
   test(
     'a newer cutover restores the volume muted by an older request',

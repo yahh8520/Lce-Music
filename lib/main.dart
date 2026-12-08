@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'config/app_config.dart';
 import 'models/music_models.dart';
@@ -89,6 +90,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   late final PlayerController _player;
   late final ThemeController _theme;
   late final LocalMusicController _localMusic;
+  (Song, Duration?, bool)? _lastNetEaseFeedback;
 
   @override
   void initState() {
@@ -107,6 +109,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
       ..localMusic = _localMusic;
     _theme = widget.themeController;
     _wireSystemMediaControls();
+    _player.addListener(_showNetEasePlaybackFeedback);
     _auth.restore();
     _downloads.initialize();
     _restorePlaybackState();
@@ -135,6 +138,50 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   void _refreshSystemMediaControls() {
     if (!mounted) return;
     widget.audioHandler.refreshMediaControls();
+  }
+
+  /// 搜索页点歌和播放器切音质均通过根导航显示反馈。
+  void _showNetEasePlaybackFeedback() {
+    final song = _player.currentSong;
+    final trial = _player.netEaseTrialDuration;
+    final failed = _player.netEasePlaybackFailed;
+    if (song == null ||
+        song.source != SongSource.netease ||
+        (trial == null && !failed)) {
+      _lastNetEaseFeedback = null;
+      return;
+    }
+    final feedback = (song, trial, failed);
+    if (feedback == _lastNetEaseFeedback) return;
+    _lastNetEaseFeedback = feedback;
+    if (failed) {
+      Toast.show(
+        '《${song.title}》暂时无法从网易云播放',
+        type: ToastType.error,
+        duration: const Duration(seconds: 10),
+        action: (
+          label: '在网易云打开',
+          onPressed: () => unawaited(_openNetEaseSong(song)),
+        ),
+      );
+    } else if (trial != null) {
+      Toast.info(
+        trial > Duration.zero ? '仅试听 ${formatDuration(trial)}' : '仅试听',
+      );
+    }
+  }
+
+  Future<void> _openNetEaseSong(Song song) async {
+    final id = song.netEaseId;
+    final uri = id == null
+        ? Uri.https('music.163.com')
+        : Uri.https('music.163.com', '/song', {'id': id});
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (error) {
+      debugPrint('[Lce Music] 打开网易云失败：$error');
+    }
+    if (mounted) Toast.error('无法打开网易云音乐');
   }
 
   Future<void> _toggleFavoriteFromControls(Song song) async {
@@ -256,6 +303,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_refreshSystemMediaControls);
+    _player.removeListener(_showNetEasePlaybackFeedback);
     widget.audioHandler.detachNotificationControls();
     _auth.dispose();
     // 退出前保存播放状态

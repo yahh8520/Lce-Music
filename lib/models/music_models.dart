@@ -528,6 +528,20 @@ class Song {
   /// 歌曲来源平台。
   final SongSource source;
 
+  /// 网易云曲目 ID，兼容旧队列中仅保留 `ne_` hash 的记录。
+  String? get netEaseId {
+    if (source != SongSource.netease) return null;
+    for (final value in [id, albumAudioId, hash]) {
+      final raw = value?.trim() ?? '';
+      final parsed = int.tryParse(
+        raw.startsWith('ne_') ? raw.substring(3) : raw,
+        radix: 10,
+      );
+      if (parsed != null && parsed > 0) return '$parsed';
+    }
+    return null;
+  }
+
   factory Song.fromSearch(Map<String, dynamic> json) {
     final songId =
         asString(json['MixSongID']) ??
@@ -1524,10 +1538,13 @@ class AlbumShopItem {
 }
 
 class PlayUrl {
-  const PlayUrl({required this.url, required this.hash});
+  const PlayUrl({required this.url, required this.hash, this.trialDuration});
 
   final String url;
   final String hash;
+
+  /// null 表示整曲，零表示可试听但上游未提供有效时长。
+  final Duration? trialDuration;
 
   factory PlayUrl.fromJson(Map<String, dynamic> json) {
     final urls = asList(json['url']).whereType<String>().toList();
