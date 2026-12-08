@@ -446,10 +446,8 @@ class MusicAudioHandler extends BaseAudioHandler
         MediaAction.seekBackward,
         MediaAction.seekForward,
       },
-      // 折叠卡片保留上一首、播放/暂停和下一首。
-      androidCompactActionIndices: liked == null
-          ? const [0, 1, 2]
-          : const [1, 2, 3],
+      // Android 12 及以下按原生通知按钮编号，收藏和歌词属于媒体会话自定义操作。
+      androidCompactActionIndices: const [0, 1, 2],
       processingState: const {
         ProcessingState.idle: AudioProcessingState.idle,
         ProcessingState.loading: AudioProcessingState.loading,

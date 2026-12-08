@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:lce_music/controllers/auth_controller.dart';
@@ -123,6 +124,8 @@ class _Handler extends Fake implements MusicAudioHandler {
   void Function()? _onPause;
   Future<void> Function()? _onPlay;
   int automaticPlays = 0;
+  String? loadedUrl;
+  Duration? lastSeek;
   Completer<void>? sourceLoad;
   Completer<void>? pendingSeek;
   Completer<void>? pendingPlay;
@@ -138,12 +141,14 @@ class _Handler extends Fake implements MusicAudioHandler {
   }) async {
     await sourceLoad?.future;
     loadedSong = song;
+    loadedUrl = url;
     audioPlayer.setProcessingState(ProcessingState.ready);
   }
 
   @override
   Future<void> seek(Duration position) async {
     await pendingSeek?.future;
+    lastSeek = position;
     audioPlayer.setProcessingState(ProcessingState.ready);
   }
 
@@ -237,6 +242,19 @@ class _HomePlayer extends ChangeNotifier implements PlayerController {
 }
 
 class _Api extends Fake implements MusicApi {
+  PlayUrl? netEaseUrl;
+  final netEaseQualities = <AudioQuality>[];
+
+  @override
+  Future<PlayUrl> netEaseSongUrl(
+    Song song, {
+    required AudioQuality quality,
+  }) async {
+    netEaseQualities.add(quality);
+    return netEaseUrl ??
+        PlayUrl(url: 'https://example.test/audio.mp3', hash: song.hash);
+  }
+
   Completer<List<Song>>? recommendations;
   Completer<PlayUrl>? url;
   Completer<DailyRecommend>? daily;
@@ -298,6 +316,9 @@ class _Api extends Fake implements MusicApi {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const mediaControls = MethodChannel('kgka_music_hl/media_controls');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late _Session session;
   late _Handler handler;
   late PlayerController player;
@@ -323,6 +344,7 @@ void main() {
   });
 
   tearDown(() async {
+    messenger.setMockMethodCallHandler(mediaControls, null);
     await Future<void>.delayed(Duration.zero);
     player.dispose();
     await session.close();
@@ -408,6 +430,71 @@ void main() {
     await player.play();
     expect(handler.audioPlayer.playing, isTrue);
     expect(session.focusChanges, [true, false, true]);
+  });
+
+  test('后台媒体播放在恢复前台服务后重新申请音频焦点', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    player.setAppForeground(false);
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(mediaControls, (call) async {
+      methods.add(call.method);
+      expect(session.focusChanges, [true, false]);
+      expect(handler.audioPlayer.playing, isFalse);
+      session.focusGranted = true;
+      return true;
+    });
+    handler.audioPlayer.setPlaying(true);
+    await handler.pause();
+    session.focusGranted = false;
+
+    await handler.play();
+
+    expect(methods, ['restorePlaybackForeground']);
+    expect(session.focusChanges, [true, false, true]);
+    expect(handler.automaticPlays, 1);
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('后台媒体播放重试仍被拒绝时保留暂停并提示用户', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    player.setAppForeground(false);
+    session.focusGranted = false;
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(mediaControls, (call) async {
+      methods.add(call.method);
+      return call.method == 'restorePlaybackForeground' ? true : null;
+    });
+
+    await handler.play();
+
+    expect(methods, ['restorePlaybackForeground', 'showFeedback']);
+    expect(session.focusChanges, [true, false, true, false]);
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.automaticPlays, 0);
+  });
+
+  test('恢复前台服务时点暂停会撤销本次后台播放请求', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    player.setAppForeground(false);
+    session.focusGranted = false;
+    final restoreStarted = Completer<void>();
+    final restoreResult = Completer<bool>();
+    messenger.setMockMethodCallHandler(mediaControls, (call) async {
+      expect(call.method, 'restorePlaybackForeground');
+      restoreStarted.complete();
+      return restoreResult.future;
+    });
+
+    final play = handler.play();
+    await restoreStarted.future.timeout(const Duration(seconds: 1));
+    await handler.pause();
+    session.focusGranted = true;
+    restoreResult.complete(true);
+    await play;
+
+    expect(session.focusChanges, [true, false]);
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.automaticPlays, 0);
   });
 
   test(
@@ -636,6 +723,53 @@ void main() {
     hash: 'LOCAL_C',
     source: SongSource.netease,
   );
+
+  test('网易云播放和切换音质共用网关并刷新试听时长', () async {
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/trial.mp3',
+      hash: 'LOCAL_A',
+      trialDuration: Duration(seconds: 30),
+    );
+    await player.playSong(localA);
+    expect(handler.loadedUrl, 'https://example.test/trial.mp3');
+    expect(player.netEaseTrialDuration, const Duration(seconds: 30));
+
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/full.flac',
+      hash: 'LOCAL_A',
+    );
+    await player.setAudioQuality(AudioQuality.lossless, reloadCurrent: true);
+    expect(api.netEaseQualities, [AudioQuality.standard, AudioQuality.lossless]);
+    expect(handler.loadedUrl, 'https://example.test/full.flac');
+    expect(player.netEaseTrialDuration, isNull);
+    expect(player.netEasePlaybackFailed, isFalse);
+
+    await player.seek(const Duration(seconds: 90));
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/trial.mp3',
+      hash: 'LOCAL_A',
+      trialDuration: Duration(seconds: 30),
+    );
+    await player.setAudioQuality(AudioQuality.high, reloadCurrent: true);
+    expect(handler.lastSeek, Duration.zero);
+  });
+
+  test('网易云取址失败后重新播放不使用上一首音源', () async {
+    await player.playSong(localB);
+    api.netEaseUrl = const PlayUrl(url: '', hash: 'LOCAL_A');
+    await player.playSong(localA);
+    expect(player.netEasePlaybackFailed, isTrue);
+    expect(handler.loadedSong, same(localB));
+
+    api.netEaseUrl = const PlayUrl(
+      url: 'https://example.test/retry.mp3',
+      hash: 'LOCAL_A',
+    );
+    await player.togglePlay();
+    expect(handler.loadedSong, same(localA));
+    expect(handler.loadedUrl, 'https://example.test/retry.mp3');
+    expect(player.netEasePlaybackFailed, isFalse);
+  });
 
   test(
     'a newer cutover restores the volume muted by an older request',

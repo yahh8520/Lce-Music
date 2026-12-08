@@ -31,11 +31,18 @@ class ApiClient {
 
   /// 直接请求外部 URI（不经过 AppConfig.apiUri），返回原始 JSON。
   /// 用于跨平台 API 调用（如网易云 API、酷狗搜索提示）。
-  Future<dynamic> getRaw(Uri uri, {Map<String, String>? headers}) {
-    return _sendWithRetry(() => _client.get(uri, headers: {
-          'Accept': 'application/json',
-          ...?headers,
-        }));
+  Future<dynamic> getRaw(
+    Uri uri, {
+    Map<String, String>? headers,
+    bool unwrap = true,
+  }) {
+    return _sendWithRetry(
+      () => _client.get(
+        uri,
+        headers: {'Accept': 'application/json', ...?headers},
+      ),
+      unwrap: unwrap,
+    );
   }
 
   /// GET 并保留响应外层结构（不剥离 `data`）。

@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.audioservice.PlaybackForegroundRecovery
 import com.hchen.superlyricapi.SuperLyricHelper
 import com.hchen.superlyricapi.SuperLyricData
 import com.hchen.superlyricapi.SuperLyricLine
@@ -139,6 +140,9 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kgka_music_hl/media_controls")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "restorePlaybackForeground" -> {
+                        result.success(PlaybackForegroundRecovery.restore())
+                    }
                     "showFeedback" -> {
                         val message = call.arguments as? String
                         if (!message.isNullOrBlank()) {

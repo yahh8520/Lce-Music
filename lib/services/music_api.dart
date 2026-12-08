@@ -16,6 +16,7 @@ class PhoneAccountNotFoundException implements Exception {
 class MusicApi {
   MusicApi(this._client);
 
+  static final _netEaseBaseUri = Uri.https('wyy.music.api.hoilai.cn');
   final ApiClient _client;
 
   /// 暴露 ApiClient 当前持有的后端 session key（由响应 header 自动保存）。
@@ -1077,6 +1078,56 @@ class MusicApi {
     return PlayUrl.fromJson(json);
   }
 
+  /// 向网易云网关获取当前音质的播放地址和试听范围。
+  Future<PlayUrl> netEaseSongUrl(
+    Song song, {
+    required AudioQuality quality,
+  }) async {
+    final unavailable = PlayUrl(url: '', hash: song.hash);
+    final id = song.netEaseId;
+    if (id == null) return unavailable;
+    final level = switch (quality) {
+      AudioQuality.standard => 'standard',
+      AudioQuality.high => 'exhigh',
+      AudioQuality.lossless => 'lossless',
+    };
+    final uri = _netEaseBaseUri.replace(
+      path: '/song/url/v1',
+      queryParameters: {'id': id, 'level': level},
+    );
+    // 保留外层 code，HTTP 200 也可能返回网易云业务错误。
+    final result = asMap(await _client.getRaw(uri, unwrap: false));
+    final code = asInt(result['code']);
+    if (code != 200) {
+      throw ApiException('网易云取址失败（${code ?? '响应无效'}）');
+    }
+    final rows = asList(result['data']);
+    if (rows.isEmpty) return unavailable;
+    final row = asMap(rows.first);
+    if (asInt(row['id'])?.toString() != id || asInt(row['code']) != 200) {
+      return unavailable;
+    }
+    final rawUrl = Uri.tryParse(asString(row['url']) ?? '');
+    if (rawUrl == null || rawUrl.host.isEmpty) return unavailable;
+    // 网易云 CDN 返回的 HTTP 地址已验证支持 HTTPS。
+    final url = rawUrl.scheme == 'http' && rawUrl.host.endsWith('.music.126.net')
+        ? rawUrl.replace(scheme: 'https')
+        : rawUrl;
+    if (url.scheme != 'https') return unavailable;
+
+    final trial = row['freeTrialInfo'];
+    final range = asMap(trial);
+    final start = asInt(range['start']) ?? 0;
+    final end = asInt(range['end']) ?? start;
+    return PlayUrl(
+      url: url.toString(),
+      hash: song.hash,
+      trialDuration: trial is Map
+          ? Duration(seconds: end > start ? end - start : 0)
+          : null,
+    );
+  }
+
   /// 获取云盘歌曲列表（分页）。
   Future<CloudDriveResult> cloudDrive({
     int page = 1,
@@ -1376,7 +1427,7 @@ class MusicApi {
     int limit = 30,
     int offset = 0,
   }) async {
-    final baseUri = Uri.parse('https://wyy.music.api.hoilai.cn');
+    final baseUri = _netEaseBaseUri;
 
     // 1. 搜索获取歌曲 ID
     final searchUri = baseUri.replace(
@@ -1449,7 +1500,7 @@ class MusicApi {
         : song.hash.replaceFirst('ne_', '');
     if (neteaseId.isEmpty) return const [];
     try {
-      final uri = Uri.parse('https://wyy.music.api.hoilai.cn').replace(
+      final uri = _netEaseBaseUri.replace(
         path: '/lyric',
         queryParameters: {'id': neteaseId},
       );
