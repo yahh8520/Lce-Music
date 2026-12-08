@@ -1,0 +1,33 @@
+test/phone_registration_guide_test.dart
+  ae1b112cb0c21430 2,25-27,133-197
+lib/core/api_client.dart
+  ae1b112cb0c21430 2,92,101-102,104-110,112-113,115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "5e8c0a3eda0a9e715c592ad7feebd0e5c0ebf42b",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 103,
+      "total_deletions": 34,
+      "accepted_lines": 85,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/37871bcd6ed20ac4de19279ca0d03d1ae748906dc7784e202316b78550606911",
+      "token_usage": {
+        "input_tokens": 1817484,
+        "output_tokens": 320741,
+        "cache_read_tokens": 174200704,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
