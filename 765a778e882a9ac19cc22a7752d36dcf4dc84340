@@ -1,0 +1,84 @@
+lib/controllers/player_controller.dart
+  1bf01d90b0431221 524-527,744,787,822,843,873-874,882,895,1037,1040-1043,1051-1060,1533-1538,1558,1856-1859,1865,1873-1874,1880,1891,1908,1915-1916,3321-3324,3659,3669,3679-3682,3684,3699,3729
+  ae1b112cb0c21430 1893,3331-3339,3703-3704,3706
+lib/models/music_models.dart
+  1bf01d90b0431221 531-544,1541,1546-1547
+lib/services/music_api.dart
+  1bf01d90b0431221 19,1081-1130,1430,1503
+test/song_url_test.dart
+  ae1b112cb0c21430 10-12,14,19,77-87,101-123,135-145,153
+  1bf01d90b0431221 20-26,88-100,124-134,146-152
+lib/main.dart
+  1bf01d90b0431221 7,93,112,143-186,306
+test/audio_interruption_test.dart
+  1bf01d90b0431221 126,143,244-256,657-675,685-702
+  ae1b112cb0c21430 127,150,676-684
+lib/ui/pages/player_page.dart
+  1bf01d90b0431221 2846-2851
+lib/core/api_client.dart
+  1bf01d90b0431221 34-45
+lib/ui/widgets/toast.dart
+  1bf01d90b0431221 35,43-51,55-64,106,112,207,209,211-228,230-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "765a778e882a9ac19cc22a7752d36dcf4dc84340",
+  "prompts": {
+    "1bf01d90b0431221": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2550e-7060-7590-8bcc-31441ca4b996",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 414,
+      "total_deletions": 89,
+      "accepted_lines": 403,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/569291444d915ae4908262c829566f136b45b6e362b2111a08b5a2aab9fba31d",
+      "token_usage": {
+        "input_tokens": 2854317,
+        "output_tokens": 377494,
+        "cache_read_tokens": 203814144,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    },
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 98,
+      "total_deletions": 4,
+      "accepted_lines": 77,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/094eb544bad7726e76ca752e177ab30914c00445e400c33bdc68a00acc7f56c3",
+      "token_usage": {
+        "input_tokens": 2463323,
+        "output_tokens": 385779,
+        "cache_read_tokens": 217130368,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      },
+      "verification_events": [
+        {
+          "kind": "type_check",
+          "command_skeleton": "rg -n 'supportsComments|addToPlaylist|toggleFavorite|downloadSong|_SearchPlatform|_isSelecting'",
+          "timestamp": "2026-12-08T09:50:48.547026+00:00"
+        },
+        {
+          "kind": "type_check",
+          "command_skeleton": "rg -n 'Future.*download\\(|Future.*downloadAll|songUrl\\(|isCloudDrive|SongSource|receiveTimeout'",
+          "timestamp": "2026-12-08T09:51:20.832870+00:00"
+        }
+      ],
+      "session_outcome": "committed"
+    }
+  }
+}
