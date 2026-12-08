@@ -1,0 +1,31 @@
+android/app/build.gradle.kts
+  ae1b112cb0c21430 121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "1e0206aa5ff7a515b3eba5d509f766052b859f35",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 1,
+      "total_deletions": 1,
+      "accepted_lines": 1,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/9202b78932f541611231730bb4d7e7b66388f779e72ef36bbff3087857b771a2",
+      "token_usage": {
+        "input_tokens": 2720498,
+        "output_tokens": 398212,
+        "cache_read_tokens": 225700992,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
