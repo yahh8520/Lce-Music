@@ -1,0 +1,33 @@
+test/desktop_lyrics_test.dart
+  ae1b112cb0c21430 1,8,18-50,135-244
+lib/controllers/player_controller.dart
+  ae1b112cb0c21430 2275-2300,2309-2311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "42d1a379f3c8c1f8152825253e3a7357e4f819e5",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 154,
+      "total_deletions": 3,
+      "accepted_lines": 154,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/ee73a8e9bd081d9a8c9e5252565fb5c0ca0a962a09c92f189207915c057c2d3b",
+      "token_usage": {
+        "input_tokens": 2206536,
+        "output_tokens": 338676,
+        "cache_read_tokens": 184366464,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
