@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,9 @@ const _missingAccount = {
 };
 const _mobile = '13800000000';
 const _code = '123456';
+const _interruptedHandshake = HandshakeException(
+  'Connection terminated during handshake',
+);
 const _urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
 
 http.Response _jsonResponse(Object payload, int statusCode) {
@@ -124,6 +128,73 @@ void main() {
       tester.widget<SelectableText>(find.byType(SelectableText)).data,
       contains('验证码已失效'),
     );
+  });
+
+  test('手机号登录在 TLS 握手意外中断后可以重试成功', () async {
+    var attempts = 0;
+    final client = ApiClient(
+      client: MockClient((request) async {
+        expect(request.url.path, '/login/cellphone');
+        expect(request.method, 'POST');
+        expect(jsonDecode(request.body), {'mobile': _mobile, 'code': _code});
+        if (++attempts == 1) throw _interruptedHandshake;
+        return _jsonResponse({'status': 1, 'userid': '10', 'token': 'test'}, 200);
+      }),
+    );
+    addTearDown(client.close);
+
+    final result = await MusicApi(client).loginWithPhone(
+      mobile: _mobile,
+      code: _code,
+    );
+
+    expect(result.session?.userId, '10');
+    expect(attempts, 2);
+  });
+
+  test('握手持续中断时返回网络提示并保留原始错误', () async {
+    var attempts = 0;
+    final client = ApiClient(
+      client: MockClient((_) async {
+        attempts++;
+        throw _interruptedHandshake;
+      }),
+    );
+    addTearDown(client.close);
+
+    await expectLater(
+      MusicApi(client).loginWithPhone(mobile: _mobile, code: _code),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.message,
+          '错误信息',
+          allOf(
+            contains('请检查网络或代理'),
+            contains(_interruptedHandshake.toString()),
+          ),
+        ),
+      ),
+    );
+
+    expect(attempts, 3);
+  });
+
+  test('证书验证失败时直接返回原始握手错误', () async {
+    const certificateError = HandshakeException('CERTIFICATE_VERIFY_FAILED');
+    var attempts = 0;
+    final client = ApiClient(
+      client: MockClient((_) async {
+        attempts++;
+        throw certificateError;
+      }),
+    );
+    addTearDown(client.close);
+
+    await expectLater(
+      MusicApi(client).loginWithPhone(mobile: _mobile, code: _code),
+      throwsA(same(certificateError)),
+    );
+    expect(attempts, 1);
   });
 
   testWidgets('默认浏览器启动失败时可以重试，验证码在成功打开后才清除', (tester) async {

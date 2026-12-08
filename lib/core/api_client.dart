@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:http/http.dart' as http;
 
@@ -88,8 +89,7 @@ class ApiClient {
 
   /// 带自动重试的请求发送。
   ///
-  /// 对连接超时、5xx 服务器错误自动重试，指数退避（500ms、1s）。
-  /// 其他错误（如 4xx、格式异常）不重试，直接抛出。
+  /// 对连接异常、TLS 握手中途断开及 5xx 响应执行有限重试。
   Future<dynamic> _sendWithRetry(
     Future<http.Response> Function() request, {
     int maxRetries = 2,
@@ -98,23 +98,21 @@ class ApiClient {
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         final response = await request();
-        // 5xx 服务器错误可重试
-        if (response.statusCode >= 500 && attempt < maxRetries) {
-          await Future.delayed(Duration(milliseconds: 500 * (1 << attempt)));
-          continue;
+        if (response.statusCode < 500 || attempt == maxRetries) {
+          return await _processResponse(response, unwrap: unwrap);
         }
-        return await _processResponse(response, unwrap: unwrap);
+      } on HandshakeException catch (error) {
+        // 仅在握手被意外关闭时重试。证书校验等其他错误保留原样。
+        if (error.message != 'Connection terminated during handshake') rethrow;
+        if (attempt == maxRetries) {
+          throw ApiException(
+            '与服务器建立安全连接时中断，请检查网络或代理后重试。\n$error',
+          );
+        }
       } on http.ClientException {
-        // 网络连接异常（连接超时、断网等），重试
-        if (attempt < maxRetries) {
-          await Future.delayed(Duration(milliseconds: 500 * (1 << attempt)));
-          continue;
-        }
-        rethrow;
-      } on FormatException {
-        // 非 5xx 的格式异常不重试
-        rethrow;
+        if (attempt == maxRetries) rethrow;
       }
+      await Future<void>.delayed(Duration(milliseconds: 500 * (1 << attempt)));
     }
     // 理论上不会到达这里，但为了保证编译器认为有返回值
     throw ApiException('请求失败，已重试 $maxRetries 次');
