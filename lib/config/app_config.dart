@@ -5,7 +5,7 @@ class AppConfig {
 
   static const appName = 'Lce Music';
   static const logoAsset = 'lib/assets/logo.png';
-  static const appVersion = '4.1.1';
+  static const appVersion = '4.1.2';
   static const githubRepository = 'yahh8520/Lce-Music';
 
   static const _defaultApiBaseUrl = 'https://music.api.hoilai.cn';
