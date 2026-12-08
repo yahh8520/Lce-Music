@@ -1,0 +1,43 @@
+test/player_and_download_controls_test.dart
+  ae1b112cb0c21430 46-68,83,103,118,120-121,147,206-283
+test/player_queue_locate_test.dart
+  ae1b112cb0c21430 88,112
+lib/ui/pages/player_page.dart
+  ae1b112cb0c21430 213-214,312-320,2214-2215,2242,2250,2252-2321,2323-2324,2326-2335,3188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.2",
+  "base_commit_sha": "ae9847f7e1aa46c7fe7a6c95d214ae6e04fee78e",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 219,
+      "total_deletions": 77,
+      "accepted_lines": 210,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/d46e0e1bcd207f1aca745adb25a977b197425fcb2de565106f098b445d8b77b3",
+      "token_usage": {
+        "input_tokens": 2236643,
+        "output_tokens": 348021,
+        "cache_read_tokens": 190696576,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      },
+      "verification_events": [
+        {
+          "kind": "type_check",
+          "command_skeleton": "rg -n 'final buttonSize = widget.isWatch|final gap = widget.isWatch|class LyricLine|watchBreakpo",
+          "timestamp": "2026-12-08T09:01:12.095642+00:00"
+        }
+      ],
+      "session_outcome": "committed"
+    }
+  }
+}
