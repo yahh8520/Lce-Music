@@ -200,22 +200,20 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     super.dispose();
   }
 
-  List<Song> get _filteredSongs => _filterAndSortSongs(_songs);
+  List<Song> get _filteredSongs {
+    if (_searchQuery.isEmpty) return _sortSongs(_songs, _sortMode);
+    final query = _searchQuery.toLowerCase();
+    final matches = _songs.where((song) {
+      return song.title.toLowerCase().contains(query) ||
+          song.artist.toLowerCase().contains(query) ||
+          (song.albumName?.toLowerCase().contains(query) ?? false);
+    });
+    return _sortSongs(matches, _sortMode);
+  }
 
-  List<Song> _filterAndSortSongs(Iterable<Song> songs) {
-    List<Song> list;
-    if (_searchQuery.isEmpty) {
-      list = List<Song>.of(songs);
-    } else {
-      final q = _searchQuery.toLowerCase();
-      list = songs.where((song) {
-        return song.title.toLowerCase().contains(q) ||
-            song.artist.toLowerCase().contains(q) ||
-            (song.albumName?.toLowerCase().contains(q) ?? false);
-      }).toList();
-    }
-
-    switch (_sortMode) {
+  static List<Song> _sortSongs(Iterable<Song> songs, _SongSortMode sortMode) {
+    final list = List<Song>.of(songs);
+    switch (sortMode) {
       case _SongSortMode.byTitle:
         list.sort((a, b) => PinyinUtils.comparePinyin(a.title, b.title));
         break;
@@ -448,45 +446,57 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
 
   Future<void> _playAll() async {
     if (_isStartingPlayback) return;
+    final visibleSongs = _filteredSongs;
+    if (visibleSongs.isEmpty) return;
     setState(() => _isStartingPlayback = true);
     try {
-      // 不等待完整歌单网络请求：先用页面上已有歌曲立即建立队列并播放，
-      // 这样首曲和“下一曲”都能马上响应。
-      final startedQueue = List<Song>.of(_filteredSongs);
-      if (startedQueue.isEmpty) return;
-      await _playFromVisibleQueue(startedQueue.first, startedQueue);
+      await _playFromPlaylist(visibleSongs.first);
     } finally {
       if (mounted) setState(() => _isStartingPlayback = false);
     }
   }
 
-  Future<void> _playFromVisibleQueue(Song song, List<Song> startedQueue) async {
-    await widget.player.playSong(
+  Future<void> _playFromPlaylist(Song song) async {
+    final player = widget.player;
+    final sortMode = _sortMode;
+    // 搜索只筛选列表，播放使用当前已加载的全部曲目。
+    final startedQueue = _sortSongs(_songs, sortMode);
+    final entryRefresh = _entrySongsRefreshFuture;
+    await player.playSong(
       song,
       queue: startedQueue,
       origin: _currentQueueOrigin,
     );
-    if (!mounted) return;
-    _showPlaybackErrorIfNeeded();
+    if (mounted) _showPlaybackErrorIfNeeded();
 
-    // 播放动作不再触发网络刷新。如果进入页面时发起的唯一一次刷新仍在
-    // 进行，仅等待并用其结果补齐当前队列。
-    final entryRefresh = _entrySongsRefreshFuture;
-    if (entryRefresh != null && !_isStaticCollection) {
-      unawaited(_syncPlayingQueueAfterEntryRefresh(startedQueue, entryRefresh));
+    // 复用进页时的刷新补齐队列，离开详情页后也能继续生效。
+    if (entryRefresh != null) {
+      unawaited(
+        _syncPlayingQueueAfterEntryRefresh(
+          player,
+          startedQueue,
+          sortMode,
+          entryRefresh,
+        ),
+      );
     }
   }
 
-  Future<void> _syncPlayingQueueAfterEntryRefresh(
+  static Future<void> _syncPlayingQueueAfterEntryRefresh(
+    PlayerController player,
     List<Song> startedQueue,
+    _SongSortMode sortMode,
     Future<List<Song>> entryRefresh,
   ) async {
     try {
       final refreshedSongs = await entryRefresh;
-      if (!mounted || refreshedSongs.isEmpty) return;
-      await widget.player.replaceQueueIfMatches(
+      // 切换到曲目恰好相同的其他歌单后，也要保留新队列。
+      if (refreshedSongs.isEmpty || !identical(player.queue, startedQueue)) {
+        return;
+      }
+      await player.replaceQueueIfMatches(
         expectedQueue: startedQueue,
-        newQueue: _filterAndSortSongs(refreshedSongs),
+        newQueue: _sortSongs(refreshedSongs, sortMode),
       );
     } catch (_) {
       // 进入页面时的刷新失败不影响已经建立的本地播放队列。
@@ -1443,10 +1453,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                   onToggleSelect: _batchWorking
                                       ? null
                                       : () => _toggleSongSelection(song),
-                                  onTap: () => _playFromVisibleQueue(
-                                    song,
-                                    List<Song>.of(visibleSongs),
-                                  ),
+                                  onTap: () => _playFromPlaylist(song),
                                   onAddToPlaylist: () => _addSongToPlaylist(song),
                                   onDelete: () => _removeSong(song),
                                   onViewArtist: () => _openArtist(song),

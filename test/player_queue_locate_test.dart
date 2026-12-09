@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +24,38 @@ class _TestPlayer extends PlayerController {
     currentSong = song;
     notifyListeners();
   }
+
+  @override
+  Future<void> playSong(
+    Song song, {
+    List<Song>? queue,
+    bool preservePersonalFmSession = false,
+    QueueOrigin? origin,
+    bool userInitiated = true,
+  }) async {
+    if (queue != null) this.queue = queue;
+    changeTrack(song);
+  }
+}
+
+class _DelayedPlaylistApi extends Fake implements MusicApi {
+  static const playlist = PlaylistSummary(
+    id: 'remote',
+    title: '测试歌单',
+    sourceGlobalId: 'remote-global',
+  );
+  final fullPlaylist = Completer<List<Song>>();
+
+  @override
+  Future<PlaylistSummary> playlistInfo(String id) async => playlist;
+
+  @override
+  Future<List<Song>> playlistSongs(
+    String id, {
+    int page = 1,
+    int pageSize = 80,
+    bool fetchAll = false,
+  }) => fullPlaylist.future;
 }
 
 void main() {
@@ -190,4 +224,56 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('歌单搜索播放保留未匹配的歌曲，离开详情仍补齐队列', (tester) async {
+    setScreen(tester);
+    await initializePlayer();
+    final playlistApi = _DelayedPlaylistApi();
+    final playlist = songs.take(3).toList();
+    final cachedSongs = playlist.take(2).toList();
+    await CacheService().write('cache_playlist_remote', {
+      'songs': cachedSongs.reversed.map((song) => song.toCache()).toList(),
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: PlaylistDetailPage(
+          api: playlistApi,
+          auth: auth,
+          player: player,
+          playlist: _DelayedPlaylistApi.playlist,
+          readOnly: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('默认排序').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按歌名').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pump();
+    final selectedSong = playlist[1];
+    await tester.enterText(find.byType(TextField), '001');
+    await tester.pump();
+    expect(find.text(playlist.first.title), findsNothing);
+    expect(find.text(playlist.last.title), findsNothing);
+
+    await tester.tap(find.text(selectedSong.title));
+    await tester.pump();
+    expect(player.currentSong?.hash, selectedSong.hash);
+    expect(
+      player.queue.map((song) => song.hash),
+      cachedSongs.map((s) => s.hash),
+    );
+    expect(player.currentIndex, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    playlistApi.fullPlaylist.complete(playlist.reversed.toList());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(player.queue, playlist);
+    expect(player.currentIndex, 1);
+  });
 }
