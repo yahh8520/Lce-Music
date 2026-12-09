@@ -1,0 +1,33 @@
+.github/workflows/macos-build.yml
+  ae1b112cb0c21430 14,28-30
+.github/workflows/ios-build.yml
+  ae1b112cb0c21430 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.3",
+  "base_commit_sha": "be6640905c3bbdece20db745baee2f000147c6e2",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 6,
+      "total_deletions": 2,
+      "accepted_lines": 6,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/a2cf714e52ab9f7eba02a6c0e4f5a544d74e3c8b252591aad79ffc3f7470f4f3",
+      "token_usage": {
+        "input_tokens": 4084816,
+        "output_tokens": 473588,
+        "cache_read_tokens": 272817664,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
