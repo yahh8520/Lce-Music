@@ -91,6 +91,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   late final ThemeController _theme;
   late final LocalMusicController _localMusic;
   (Song, Duration?, bool)? _lastNetEaseFeedback;
+  bool _wasBackgrounded = false;
 
   @override
   void initState() {
@@ -237,6 +238,11 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     // 避免已保存的旧队列覆盖用户刚刚选择的歌曲。
     if (!await _player.restoreQueueState()) return;
     final restoredSong = _player.currentSong;
+    if (restoredSong != null) {
+      unawaited(
+        widget.audioHandler.showStartupNotification(restoredSong: restoredSong),
+      );
+    }
     // 开机自启播放（推荐歌单）开启时，不预加载上次的歌曲：首页的自动播放逻辑
     // 会用每日推荐歌单接管，避免恢复队列与自动播放竞争覆盖同一播放源。
     if (await PlayerController.isAutoPlayOnStartup()) {
@@ -264,6 +270,11 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
         final serverRestoredSong = _player.currentSong;
         if (serverRestoredSong != null) {
           unawaited(
+            widget.audioHandler.showStartupNotification(
+              restoredSong: serverRestoredSong,
+            ),
+          );
+          unawaited(
             _player.prepareRestoredSong(
               autoPlay: true,
               expectedSong: serverRestoredSong,
@@ -289,6 +300,11 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
       _player.restoreFromServerQueue(latest.songs);
       final serverRestoredSong = _player.currentSong;
       if (serverRestoredSong != null) {
+        unawaited(
+          widget.audioHandler.showStartupNotification(
+            restoredSong: serverRestoredSong,
+          ),
+        );
         unawaited(
           _player.prepareRestoredSong(expectedSong: serverRestoredSong),
         );
@@ -322,8 +338,14 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         _player.setAppForeground(true);
-      case AppLifecycleState.inactive:
+        if (_wasBackgrounded) {
+          _wasBackgrounded = false;
+          unawaited(widget.audioHandler.showStartupNotification());
+        }
       case AppLifecycleState.paused:
+        _wasBackgrounded = true;
+        _player.setAppForeground(false);
+      case AppLifecycleState.inactive:
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
         _player.setAppForeground(false);

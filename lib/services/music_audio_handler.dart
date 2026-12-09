@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/music_models.dart';
@@ -22,9 +23,14 @@ class MusicAudioHandler extends BaseAudioHandler
     // addStream，期间任何外部 playbackState.add()（如 refreshMediaControls）
     // 都会抛 "Bad state: You cannot add items while items are being added
     // from addStream"，导致启动阶段白屏。改用 listen + add 的标准写法。
-    audioPlayer.playbackEventStream.listen(
-      (event) => playbackState.add(_playbackStateForEvent(event)),
-    );
+    audioPlayer.playbackEventStream.listen((event) {
+      if (audioPlayer.playing) {
+        _playbackHasStarted = true;
+        _startupNotificationEnabled = false;
+      }
+      playbackState.add(_playbackStateForEvent(event));
+      if (_startupNotificationEnabled) unawaited(_syncStartupNotification());
+    });
   }
 
   // Interruption and disconnect policy belongs to PlayerController. Letting
@@ -41,6 +47,75 @@ class MusicAudioHandler extends BaseAudioHandler
   Song? _currentSong;
   Song? _sourceSong;
   bool _bluetoothLyricsTitleSync = false;
+  static const _mediaControls = MethodChannel('kgka_music_hl/media_controls');
+  bool _startupNotificationEnabled = false;
+  bool _hasRestoredSong = false;
+  bool _playbackHasStarted = false;
+  ({String title, String artist, bool canPlay})? _lastStartupNotification;
+
+  bool get _startupSourceReady {
+    final loaded = _sourceSong;
+    final current = _currentSong;
+    return loaded != null &&
+        current != null &&
+        loaded.source == current.source &&
+        _mediaIdFor(loaded) == _mediaIdFor(current) &&
+        audioPlayer.processingState != ProcessingState.idle &&
+        audioPlayer.processingState != ProcessingState.loading;
+  }
+
+  /// 有已恢复歌曲或本次播放记录时，打开应用即可显示待播放卡片。
+  Future<void> showStartupNotification({Song? restoredSong}) async {
+    if (!_isAndroid ||
+        audioPlayer.playing ||
+        (_playbackHasStarted &&
+            audioPlayer.processingState != ProcessingState.idle)) {
+      return;
+    }
+    if (restoredSong != null) {
+      _hasRestoredSong = true;
+      if (_currentSong == null) {
+        _currentSong = restoredSong;
+        mediaItem.add(_mediaItemFor(restoredSong));
+      }
+    }
+    if (_currentSong == null || !(_hasRestoredSong || _playbackHasStarted)) {
+      return;
+    }
+    if (!_startupNotificationEnabled) {
+      _startupNotificationEnabled = true;
+      playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+    }
+    _lastStartupNotification = null;
+    await _syncStartupNotification();
+  }
+
+  Future<void> _syncStartupNotification() async {
+    final song = _currentSong;
+    if (song == null || !_startupNotificationEnabled || audioPlayer.playing) {
+      return;
+    }
+    final state = (
+      title: song.title,
+      artist: song.artist,
+      canPlay: _startupSourceReady,
+    );
+    if (state == _lastStartupNotification) return;
+    _lastStartupNotification = state;
+    try {
+      await _mediaControls.invokeMethod<void>('showStartupPlayback', {
+        'title': state.title,
+        'artist': state.artist,
+        'canPlay': state.canPlay,
+      });
+    } on MissingPluginException {
+      // Flutter 引擎由媒体服务启动而界面尚未打开时，原生入口还未注册。
+    } on PlatformException catch (error) {
+      debugPrint(
+        '[Lce Music][playback] startup notification failed: ${error.code}',
+      );
+    }
+  }
 
   /// 当前已经加载到音频引擎上的歌曲。
   ///
@@ -174,6 +249,7 @@ class MusicAudioHandler extends BaseAudioHandler
     }
     mediaItem.add(currentItem);
     refreshMediaControls();
+    unawaited(_syncStartupNotification());
     if (url.startsWith('http://') || url.startsWith('https://')) {
       await audioPlayer.setUrl(url);
     } else {
@@ -182,6 +258,10 @@ class MusicAudioHandler extends BaseAudioHandler
     // 音源真正切换成功后才更新「已加载歌曲」：在此之前 audioPlayer.position
     // 仍属于上一首，用它写进度会把旧位置错配到新歌上。
     _sourceSong = song;
+    if (_startupNotificationEnabled) {
+      playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+      unawaited(_syncStartupNotification());
+    }
   }
 
   @override
@@ -212,6 +292,7 @@ class MusicAudioHandler extends BaseAudioHandler
         mediaItem.add(_mediaItemFor(currentSong));
       }
       refreshMediaControls();
+      unawaited(_syncStartupNotification());
     }
   }
 
@@ -284,6 +365,12 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play({bool userInitiated = true}) async {
+    if (userInitiated &&
+        _isAndroid &&
+        (_currentSong == null ||
+            (_startupNotificationEnabled && !_startupSourceReady))) {
+      return;
+    }
     // 通知和锁屏的播放命令走与应用内相同的焦点检查及恢复逻辑。
     final onPlay = _onPlay;
     if (userInitiated && onPlay != null) {
@@ -390,9 +477,19 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    final wasShowingStartupNotification = _startupNotificationEnabled;
+    _startupNotificationEnabled = false;
     _onPause?.call();
     _playSessionId++;
     await audioPlayer.stop();
+    if (wasShowingStartupNotification) {
+      playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+    }
+  }
+
+  @override
+  Future<void> onTaskRemoved() async {
+    if (_startupNotificationEnabled) await stop();
   }
 
   Future<void> close() async {
@@ -418,9 +515,11 @@ class MusicAudioHandler extends BaseAudioHandler
     _lastControlState = state;
     final liked = state.liked;
     final desktopLyrics = state.desktopLyrics;
+    final canControlPlayback =
+        !_startupNotificationEnabled || _startupSourceReady;
     return PlaybackState(
       controls: [
-        if (liked != null)
+        if (canControlPlayback && liked != null)
           MediaControl.custom(
             androidIcon: liked
                 ? 'drawable/ic_media_favorite_on'
@@ -429,10 +528,12 @@ class MusicAudioHandler extends BaseAudioHandler
             name: _favoriteActionName,
             extras: {_mediaIdKey: state.favoriteId},
           ),
-        MediaControl.skipToPrevious,
-        if (audioPlayer.playing) MediaControl.pause else MediaControl.play,
-        MediaControl.skipToNext,
-        if (desktopLyrics != null)
+        if (canControlPlayback) ...[
+          MediaControl.skipToPrevious,
+          if (audioPlayer.playing) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+        ],
+        if (canControlPlayback && desktopLyrics != null)
           MediaControl.custom(
             androidIcon: desktopLyrics
                 ? 'drawable/ic_media_desktop_lyrics_on'
@@ -441,20 +542,28 @@ class MusicAudioHandler extends BaseAudioHandler
             name: _desktopLyricsActionName,
           ),
       ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekBackward,
-        MediaAction.seekForward,
-      },
+      systemActions: canControlPlayback
+          ? const {
+              MediaAction.seek,
+              MediaAction.seekBackward,
+              MediaAction.seekForward,
+            }
+          : const {},
       // Android 12 及以下按原生通知按钮编号，收藏和歌词属于媒体会话自定义操作。
-      androidCompactActionIndices: const [0, 1, 2],
-      processingState: const {
-        ProcessingState.idle: AudioProcessingState.idle,
-        ProcessingState.loading: AudioProcessingState.loading,
-        ProcessingState.buffering: AudioProcessingState.buffering,
-        ProcessingState.ready: AudioProcessingState.ready,
-        ProcessingState.completed: AudioProcessingState.completed,
-      }[audioPlayer.processingState]!,
+      androidCompactActionIndices: canControlPlayback
+          ? const [0, 1, 2]
+          : const [],
+      processingState: switch (audioPlayer.processingState) {
+        // Android 需要暂停态来显示尚未播放过的媒体会话，实际音频引擎仍然空闲。
+        ProcessingState.idle =>
+          _startupNotificationEnabled
+              ? AudioProcessingState.ready
+              : AudioProcessingState.idle,
+        ProcessingState.loading => AudioProcessingState.loading,
+        ProcessingState.buffering => AudioProcessingState.buffering,
+        ProcessingState.ready => AudioProcessingState.ready,
+        ProcessingState.completed => AudioProcessingState.completed,
+      },
       playing: audioPlayer.playing,
       updatePosition: audioPlayer.position,
       bufferedPosition: audioPlayer.bufferedPosition,
