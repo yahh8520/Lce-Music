@@ -1,0 +1,39 @@
+lib/ui/pages/settings_page.dart
+  ae1b112cb0c21430 608-615
+lib/controllers/theme_controller.dart
+  ae1b112cb0c21430 36-37,70,96,132-133,162-169
+test/theme_mode_test.dart
+  ae1b112cb0c21430 54-70
+lib/ui/widgets/mini_player.dart
+  ae1b112cb0c21430 21,27,288-296
+lib/ui/pages/app_shell.dart
+  ae1b112cb0c21430 420,487,783,791,885,921,927,1106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.3",
+  "base_commit_sha": "ea218902487bc21e100ae9e14c01981afe4c8969",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 70,
+      "total_deletions": 0,
+      "accepted_lines": 70,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/f3134e489195f7958f8c0522aa493acbd6ff288aff4e0c426171e23e9465d6c2",
+      "token_usage": {
+        "input_tokens": 4065317,
+        "output_tokens": 467907,
+        "cache_read_tokens": 269637632,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
