@@ -39,6 +39,9 @@ project(":audio_service") {
             ).replaceRequired(
                 "    PendingIntent buildMediaButtonPendingIntent(long action) {",
                 """
+                |    private static final String NOTIFICATION_PLAY_ACTION =
+                |            "com.hoilai.mm.music.action.NOTIFICATION_PLAY";
+                |
                 |    private NotificationCompat.Action createNotificationCustomAction(
                 |            PlaybackStateCompat.CustomAction action) {
                 |        Bundle extras = action.getExtras();
@@ -61,12 +64,22 @@ project(":audio_service") {
                 |            AudioService service = AudioService.instance;
                 |            String action = intent.getAction();
                 |            if (service != null && action != null) {
-                |                service.mediaSessionCallback.onCustomAction(action, intent.getBundleExtra("extras"));
+                |                if (NOTIFICATION_PLAY_ACTION.equals(action)) {
+                |                    service.mediaSessionCallback.onPlay();
+                |                } else {
+                |                    service.mediaSessionCallback.onCustomAction(action, intent.getBundleExtra("extras"));
+                |                }
                 |            }
                 |        }
                 |    }
                 |
                 |    PendingIntent buildMediaButtonPendingIntent(long action) {
+                |        // 部分设备的媒体会话收不到用作播放代用键的 KEYCODE_MUTE。
+                |        if (action == PlaybackStateCompat.ACTION_PLAY) {
+                |            Intent intent = new Intent(this, NotificationActionReceiver.class)
+                |                    .setAction(NOTIFICATION_PLAY_ACTION);
+                |            return PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+                |        }
                 """.trimMargin(),
             )
 
