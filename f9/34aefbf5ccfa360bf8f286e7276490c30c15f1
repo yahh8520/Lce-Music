@@ -1,0 +1,35 @@
+update.md
+  ae1b112cb0c21430 9-15
+lib/config/app_config.dart
+  ae1b112cb0c21430 8
+pubspec.yaml
+  ae1b112cb0c21430 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.3",
+  "base_commit_sha": "f934aefbf5ccfa360bf8f286e7276490c30c15f1",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 0,
+      "total_deletions": 0,
+      "accepted_lines": 9,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/78ad77137fddc13d091e1456bd0c3749b465386d9b8b8e65b3b685fde519da2f",
+      "token_usage": {
+        "input_tokens": 4065317,
+        "output_tokens": 467907,
+        "cache_read_tokens": 269637632,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
