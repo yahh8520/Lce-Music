@@ -51,5 +51,22 @@ void main() {
       await reloaded.load();
       expect(reloaded.liquidGlassEnabled, isFalse);
     });
+
+    test('主页播放控件的收藏按钮默认隐藏并记住开关状态', () async {
+      final controller = ThemeController();
+      final reloaded = ThemeController();
+      addTearDown(controller.dispose);
+      addTearDown(reloaded.dispose);
+      await controller.load();
+      expect(controller.homePlayerFavoriteVisible, isFalse);
+
+      await controller.setHomePlayerFavoriteVisible(true);
+      await reloaded.load();
+      expect(reloaded.homePlayerFavoriteVisible, isTrue);
+
+      await reloaded.setHomePlayerFavoriteVisible(false);
+      await controller.load();
+      expect(controller.homePlayerFavoriteVisible, isFalse);
+    });
   });
 }

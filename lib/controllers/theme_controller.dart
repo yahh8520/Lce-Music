@@ -33,6 +33,8 @@ class ThemeController extends ChangeNotifier {
   static const _fontScaleKey = 'theme.font_scale';
   static const _themeModeKey = 'theme.mode';
   static const _liquidGlassEnabledKey = 'theme.liquid_glass_enabled';
+  static const _homePlayerFavoriteVisibleKey =
+      'theme.home_player_favorite_visible';
   static const _carModeScaleKey = 'theme.car_mode_scale';
 
   /// 车机模式界面缩放档位。
@@ -65,6 +67,7 @@ class ThemeController extends ChangeNotifier {
   bool _carModeEnabled = false;
   double _fontScale = 1.0;
   bool _liquidGlassEnabled = true;
+  bool _homePlayerFavoriteVisible = false;
   double _carModeScale = 1.15;
   // 车机检测结果缓存（设备不变，启动时检测一次）。
   bool _isAutomotiveDevice = false;
@@ -90,6 +93,7 @@ class ThemeController extends ChangeNotifier {
   double get carModeScale => _carModeScale;
   bool get isAutomotiveDevice => _isAutomotiveDevice;
   bool get liquidGlassEnabled => _liquidGlassEnabled;
+  bool get homePlayerFavoriteVisible => _homePlayerFavoriteVisible;
 
   /// 是否使用了非默认种子色。
   bool get hasCustomSeedColor => _seedColor != const Color(0xFF1478FF);
@@ -125,6 +129,8 @@ class ThemeController extends ChangeNotifier {
     }
     final themeModeValue = prefs.getString(_themeModeKey);
     _liquidGlassEnabled = prefs.getBool(_liquidGlassEnabledKey) ?? true;
+    _homePlayerFavoriteVisible =
+        prefs.getBool(_homePlayerFavoriteVisibleKey) ?? false;
     _carModeScale = prefs.getDouble(_carModeScaleKey) ?? 1.15;
     if (themeModeValue != null) {
       _themeMode = switch (themeModeValue) {
@@ -150,6 +156,14 @@ class ThemeController extends ChangeNotifier {
     _liquidGlassEnabled = enabled;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_liquidGlassEnabledKey, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setHomePlayerFavoriteVisible(bool visible) async {
+    if (_homePlayerFavoriteVisible == visible) return;
+    _homePlayerFavoriteVisible = visible;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_homePlayerFavoriteVisibleKey, visible);
     notifyListeners();
   }
 
