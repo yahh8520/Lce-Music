@@ -1,0 +1,31 @@
+android/audio-service-notification.gradle.kts
+  df3dc82422abccc4 42-44,67-71,77-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.3",
+  "base_commit_sha": "6e3628d2ccf47c786855e8f01042ba28f01a74ff",
+  "prompts": {
+    "df3dc82422abccc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25989-33a8-7512-b7fe-86793b920f6d",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 601,
+      "total_deletions": 588,
+      "accepted_lines": 240,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/935d62fab08e0c57c299bd8c0b5a7e6faae522943d0e09630bc01e06ef44eac8",
+      "token_usage": {
+        "input_tokens": 695051,
+        "output_tokens": 30287,
+        "cache_read_tokens": 13518976,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
