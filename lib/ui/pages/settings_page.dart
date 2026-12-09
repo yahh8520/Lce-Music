@@ -605,6 +605,14 @@ class SettingsPage extends StatelessWidget {
                       onChanged: (value) => theme.setLiquidGlassEnabled(value),
                     ),
                     _SettingsDivider(),
+                    _SettingsSwitchTile(
+                      icon: Icons.favorite_border_rounded,
+                      iconColor: colorScheme.primary,
+                      title: '底部播放控件显示「我喜欢」',
+                      value: theme.homePlayerFavoriteVisible,
+                      onChanged: theme.setHomePlayerFavoriteVisible,
+                    ),
+                    _SettingsDivider(),
                     ValueListenableBuilder<bool>(
                       valueListenable:
                           SearchUiSettings.instance.showHotSearch,
