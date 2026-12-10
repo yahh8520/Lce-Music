@@ -52,21 +52,23 @@ void main() {
       expect(reloaded.liquidGlassEnabled, isFalse);
     });
 
-    test('主页播放控件的收藏按钮默认隐藏并记住开关状态', () async {
+    test('迷你播放器的收藏按钮默认隐藏并沿用原设置', () async {
       final controller = ThemeController();
       final reloaded = ThemeController();
       addTearDown(controller.dispose);
       addTearDown(reloaded.dispose);
       await controller.load();
-      expect(controller.homePlayerFavoriteVisible, isFalse);
+      expect(controller.miniPlayerFavoriteVisible, isFalse);
 
-      await controller.setHomePlayerFavoriteVisible(true);
+      await controller.setMiniPlayerFavoriteVisible(true);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('theme.home_player_favorite_visible'), isTrue);
       await reloaded.load();
-      expect(reloaded.homePlayerFavoriteVisible, isTrue);
+      expect(reloaded.miniPlayerFavoriteVisible, isTrue);
 
-      await reloaded.setHomePlayerFavoriteVisible(false);
+      await reloaded.setMiniPlayerFavoriteVisible(false);
       await controller.load();
-      expect(controller.homePlayerFavoriteVisible, isFalse);
+      expect(controller.miniPlayerFavoriteVisible, isFalse);
     });
   });
 }

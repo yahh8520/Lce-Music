@@ -417,7 +417,6 @@ class _AppShellState extends State<AppShell>
             child: MiniPlayer(
               player: widget.player,
               auth: widget.auth,
-              showFavorite: widget.theme.homePlayerFavoriteVisible,
               onOpenPlayer: _openPlayer,
             ),
           ),
@@ -484,7 +483,6 @@ class _AppShellState extends State<AppShell>
                 onTap: _setPortraitIndex,
                 player: widget.player,
                 auth: widget.auth,
-                showFavorite: widget.theme.homePlayerFavoriteVisible,
                 onOpenPlayer: _openPlayer,
               ),
       ),
@@ -780,7 +778,6 @@ class _LiquidGlassBottomBar extends StatelessWidget {
     required this.onTap,
     required this.player,
     required this.auth,
-    required this.showFavorite,
     required this.onOpenPlayer,
   });
 
@@ -788,7 +785,6 @@ class _LiquidGlassBottomBar extends StatelessWidget {
   final ValueChanged<int> onTap;
   final PlayerController player;
   final AuthController auth;
-  final bool showFavorite;
   final VoidCallback onOpenPlayer;
 
   @override
@@ -882,7 +878,6 @@ class _LiquidGlassBottomBar extends StatelessWidget {
                       _CenterPlayerDisc(
                         player: player,
                         auth: auth,
-                        showFavorite: showFavorite,
                         onOpenPlayer: onOpenPlayer,
                       ),
                       _LiquidNavItem(
@@ -918,13 +913,11 @@ class _CenterPlayerDisc extends StatefulWidget {
   const _CenterPlayerDisc({
     required this.player,
     required this.auth,
-    required this.showFavorite,
     required this.onOpenPlayer,
   });
 
   final PlayerController player;
   final AuthController auth;
-  final bool showFavorite;
   final VoidCallback onOpenPlayer;
 
   @override
@@ -1103,7 +1096,7 @@ class _CenterPlayerDiscState extends State<_CenterPlayerDisc>
                               ),
                       ),
                     ),
-                    if (song != null && widget.showFavorite)
+                    if (song != null)
                       Positioned(
                         right: -6,
                         top: -6,
