@@ -1,0 +1,39 @@
+android/app/src/main/java/com/ryanheise/audioservice/StartupMediaNotification.java
+  ae1b112cb0c21430 8,17-19,33-34,91-110
+test/startup_media_notification_test.dart
+  ae1b112cb0c21430 139,154,168-248,269
+android/app/src/main/kotlin/com/hoilai/mm/music/MainActivity.kt
+  ae1b112cb0c21430 149
+android/audio-service-notification.gradle.kts
+  ae1b112cb0c21430 45-46
+lib/services/music_audio_handler.dart
+  ae1b112cb0c21430 13-18,60-66,114,123-137,197,230,234,541-571,580-583
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.4",
+  "base_commit_sha": "f9dfe815492ea47444d8b67b564d644eb1e604ff",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 184,
+      "total_deletions": 33,
+      "accepted_lines": 183,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/5a428fbdfdc2da7a1fd101669c3fab2c871d2463f34d3f5d56b40c58c71091f2",
+      "token_usage": {
+        "input_tokens": 4542233,
+        "output_tokens": 498621,
+        "cache_read_tokens": 290956032,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
