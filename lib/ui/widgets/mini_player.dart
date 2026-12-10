@@ -18,13 +18,11 @@ class MiniPlayer extends StatefulWidget {
     required this.player,
     required this.auth,
     this.onOpenPlayer,
-    this.showFavorite = true,
   });
 
   final PlayerController player;
   final AuthController auth;
   final VoidCallback? onOpenPlayer;
-  final bool showFavorite;
 
   @override
   State<MiniPlayer> createState() => _MiniPlayerState();
@@ -285,16 +283,15 @@ class _MiniPlayerState extends State<MiniPlayer>
                                   ),
                                 ),
                               ),
-                              if (widget.showFavorite)
-                                Positioned(
-                                  right: 1,
-                                  bottom: 1,
-                                  child: FavoriteBadge(
-                                    song: song,
-                                    auth: widget.auth,
-                                    size: 22,
-                                  ),
+                              Positioned(
+                                right: 1,
+                                bottom: 1,
+                                child: FavoriteBadge(
+                                  song: song,
+                                  auth: widget.auth,
+                                  size: 22,
                                 ),
+                              ),
                             ],
                           ),
                         ),

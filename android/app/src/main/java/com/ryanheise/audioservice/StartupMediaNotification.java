@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 import android.support.v4.media.session.MediaControllerCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -12,6 +13,9 @@ import android.support.v4.media.session.PlaybackStateCompat;
 
 import androidx.core.app.NotificationCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 在播放前发布已有媒体会话的通知，随后由 audio_service 接管同一张卡片。
@@ -26,7 +30,8 @@ public final class StartupMediaNotification {
     /**
      * 发布普通媒体通知。准备媒体会话使用 prepare，用户选择播放后才启动音频。
      */
-    public static void show(String title, String artist, boolean canPlay) {
+    public static void show(String title, String artist, boolean canPlay,
+                            List<Map<String, String>> customActions) {
         AudioService service = AudioService.instance;
         if (service == null || service.isPlaying()) {
             return;
@@ -82,6 +87,27 @@ public final class StartupMediaNotification {
             notification.addAction(service.createAction("drawable/audio_service_skip_next",
                     "下一首", PlaybackStateCompat.ACTION_SKIP_TO_NEXT));
             style.setShowActionsInCompactView(0, 1, 2);
+        }
+        for (Map<String, String> action : customActions) {
+            String name = action.get("name");
+            String label = action.get("label");
+            String icon = action.get("icon");
+            if (name == null || label == null || icon == null) {
+                continue;
+            }
+            int iconId = service.getResourceId(icon);
+            if (iconId == 0) {
+                continue;
+            }
+            PlaybackStateCompat.CustomAction.Builder customAction =
+                    new PlaybackStateCompat.CustomAction.Builder(name, label, iconId);
+            String mediaId = action.get("mediaId");
+            if (mediaId != null) {
+                Bundle extras = new Bundle();
+                extras.putString("mediaId", mediaId);
+                customAction.setExtras(extras);
+            }
+            notification.addAction(service.createNotificationCustomAction(customAction.build()));
         }
         if (!hasStartupNotification) {
             new MediaControllerCompat(service, token).getTransportControls().prepare();

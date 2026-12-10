@@ -42,7 +42,8 @@ project(":audio_service") {
                 |    private static final String NOTIFICATION_PLAY_ACTION =
                 |            "com.hoilai.mm.music.action.NOTIFICATION_PLAY";
                 |
-                |    private NotificationCompat.Action createNotificationCustomAction(
+                |    /** 为启动卡片和正式播放卡片生成同一种自定义操作。 */
+                |    NotificationCompat.Action createNotificationCustomAction(
                 |            PlaybackStateCompat.CustomAction action) {
                 |        Bundle extras = action.getExtras();
                 |        Intent intent = new Intent(this, NotificationActionReceiver.class)

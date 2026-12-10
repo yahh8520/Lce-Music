@@ -608,9 +608,10 @@ class SettingsPage extends StatelessWidget {
                     _SettingsSwitchTile(
                       icon: Icons.favorite_border_rounded,
                       iconColor: colorScheme.primary,
-                      title: '底部播放控件显示「我喜欢」',
-                      value: theme.homePlayerFavoriteVisible,
-                      onChanged: theme.setHomePlayerFavoriteVisible,
+                      title: '迷你播放器显示「我喜欢」',
+                      subtitle: '适用于主界面底栏和各页面的悬浮播放器',
+                      value: theme.miniPlayerFavoriteVisible,
+                      onChanged: theme.setMiniPlayerFavoriteVisible,
                     ),
                     _SettingsDivider(),
                     ValueListenableBuilder<bool>(

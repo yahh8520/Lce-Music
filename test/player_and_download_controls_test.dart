@@ -13,6 +13,7 @@ import 'package:lce_music/services/music_api.dart';
 import 'package:lce_music/services/music_audio_handler.dart';
 import 'package:lce_music/ui/pages/downloaded_songs_page.dart';
 import 'package:lce_music/ui/pages/player_page.dart';
+import 'package:lce_music/ui/widgets/mini_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _song = Song(id: '1', title: '测试歌曲', artist: '歌手', hash: 'test-hash');
@@ -279,6 +280,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(button('切换歌词模式（当前：仅歌词）'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('已下载页面的悬浮播放器跟随收藏开关即时显隐', (tester) async {
+    player.currentSong = _song;
+    final downloads = _TestDownloads(api, []);
+    addTearDown(downloads.dispose);
+    await pumpPage(
+      tester,
+      DownloadedSongsPage(
+        api: api,
+        auth: auth,
+        player: player,
+        downloads: downloads,
+      ),
+    );
+
+    final miniPlayer = find.byType(MiniPlayer);
+    final favorite = find.descendant(
+      of: miniPlayer,
+      matching: find.byTooltip('收藏'),
+    );
+    expect(miniPlayer, findsOneWidget);
+    expect(favorite, findsNothing);
+
+    await theme.setMiniPlayerFavoriteVisible(true);
+    await tester.pump();
+    expect(favorite.hitTestable(), findsOneWidget);
+
+    await theme.setMiniPlayerFavoriteVisible(false);
+    await tester.pump();
+    expect(favorite, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

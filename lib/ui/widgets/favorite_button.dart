@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../controllers/auth_controller.dart';
+import '../../controllers/theme_controller.dart';
 import '../../models/music_models.dart';
 import 'toast.dart';
 
@@ -96,7 +97,7 @@ class FavoriteIconButton extends StatelessWidget {
   }
 }
 
-/// 叠加在迷你播放器唱片右上角的收藏角标。
+/// 主界面底栏和悬浮迷你播放器共用的收藏角标。
 class FavoriteBadge extends StatelessWidget {
   const FavoriteBadge({
     super.key,
@@ -113,9 +114,13 @@ class FavoriteBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = ThemeController.instance;
     return AnimatedBuilder(
-      animation: auth,
+      animation: Listenable.merge([auth, theme]),
       builder: (context, _) {
+        if (!theme.miniPlayerFavoriteVisible) {
+          return const SizedBox.shrink();
+        }
         final liked = FavoriteAction.isLiked(auth, song);
         final enabled =
             FavoriteAction.canToggle(song) && !auth.isLikePending(song);

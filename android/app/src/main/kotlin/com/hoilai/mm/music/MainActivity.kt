@@ -146,6 +146,7 @@ class MainActivity : AudioServiceActivity() {
                             call.argument<String>("title").orEmpty(),
                             call.argument<String>("artist").orEmpty(),
                             call.argument<Boolean>("canPlay") == true,
+                            call.argument<List<Map<String, String>>>("customActions").orEmpty(),
                         )
                         result.success(null)
                     }
