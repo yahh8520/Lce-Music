@@ -1,0 +1,43 @@
+lib/ui/pages/app_shell.dart
+  ae1b112cb0c21430 1099
+lib/controllers/theme_controller.dart
+  ae1b112cb0c21430 36-37,71,97,133-134,163-165,167
+lib/ui/pages/settings_page.dart
+  ae1b112cb0c21430 611-614
+lib/ui/widgets/favorite_button.dart
+  ae1b112cb0c21430 4,100,117,119,121-123
+test/theme_mode_test.dart
+  ae1b112cb0c21430 55,61,63-65,67,69,71
+lib/ui/widgets/mini_player.dart
+  ae1b112cb0c21430 286-292,294
+test/player_and_download_controls_test.dart
+  ae1b112cb0c21430 16,286-317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.3",
+  "base_commit_sha": "653a5e9b9114817f50eacb614879e2ecec4ed943",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 74,
+      "total_deletions": 39,
+      "accepted_lines": 74,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/fac9b841fe5186ab1df910a02bf1503d88f87f7a5141b973c5ae74e864c4cb59",
+      "token_usage": {
+        "input_tokens": 4299835,
+        "output_tokens": 487658,
+        "cache_read_tokens": 284205824,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
