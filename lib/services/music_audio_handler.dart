@@ -10,6 +10,12 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/music_models.dart';
 
+typedef _NotificationControlState = ({
+  String? favoriteId,
+  bool? liked,
+  bool? desktopLyrics,
+});
+
 class MusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   MusicAudioHandler({AudioPlayer? player})
@@ -51,7 +57,13 @@ class MusicAudioHandler extends BaseAudioHandler
   bool _startupNotificationEnabled = false;
   bool _hasRestoredSong = false;
   bool _playbackHasStarted = false;
-  ({String title, String artist, bool canPlay})? _lastStartupNotification;
+  ({
+    String title,
+    String artist,
+    bool canPlay,
+    _NotificationControlState controls,
+  })?
+  _lastStartupNotification;
 
   bool get _startupSourceReady {
     final loaded = _sourceSong;
@@ -99,6 +111,7 @@ class MusicAudioHandler extends BaseAudioHandler
       title: song.title,
       artist: song.artist,
       canPlay: _startupSourceReady,
+      controls: _notificationControlState(),
     );
     if (state == _lastStartupNotification) return;
     _lastStartupNotification = state;
@@ -107,6 +120,21 @@ class MusicAudioHandler extends BaseAudioHandler
         'title': state.title,
         'artist': state.artist,
         'canPlay': state.canPlay,
+        // 启动卡片独立发布，原生 MediaStyle 需要收到和媒体会话一致的自定义动作。
+        'customActions': [
+          for (final control in _notificationControls(
+            state.controls,
+            canControlPlayback: false,
+          ))
+            if (control.customAction case final action?)
+              {
+                'name': action.name,
+                'label': control.label,
+                'icon': control.androidIcon,
+                if (action.extras?[_mediaIdKey] case final String mediaId)
+                  _mediaIdKey: mediaId,
+              },
+        ],
       });
     } on MissingPluginException {
       // Flutter 引擎由媒体服务启动而界面尚未打开时，原生入口还未注册。
@@ -166,7 +194,7 @@ class MusicAudioHandler extends BaseAudioHandler
   static const _favoriteActionName = 'toggleFavorite';
   static const _desktopLyricsActionName = 'toggleDesktopLyrics';
   static const _mediaIdKey = 'mediaId';
-  ({String? favoriteId, bool? liked, bool? desktopLyrics}) _lastControlState = (
+  _NotificationControlState _lastControlState = (
     favoriteId: null,
     liked: null,
     desktopLyrics: null,
@@ -199,11 +227,11 @@ class MusicAudioHandler extends BaseAudioHandler
     final state = _notificationControlState();
     if (state != _lastControlState) {
       playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
+      unawaited(_syncStartupNotification());
     }
   }
 
-  ({String? favoriteId, bool? liked, bool? desktopLyrics})
-  _notificationControlState() {
+  _NotificationControlState _notificationControlState() {
     final song = _currentSong;
     if (song == null) {
       return (favoriteId: null, liked: null, desktopLyrics: null);
@@ -510,38 +538,49 @@ class MusicAudioHandler extends BaseAudioHandler
     );
   }
 
+  /// 自定义动作只依赖当前歌曲和设置，恢复音源期间也可使用。
+  List<MediaControl> _notificationControls(
+    _NotificationControlState state, {
+    required bool canControlPlayback,
+  }) {
+    final liked = state.liked;
+    final desktopLyrics = state.desktopLyrics;
+    return [
+      if (liked != null)
+        MediaControl.custom(
+          androidIcon: liked
+              ? 'drawable/ic_media_favorite_on'
+              : 'drawable/ic_media_favorite_off',
+          label: liked ? '从我喜欢移除' : '添加到我喜欢',
+          name: _favoriteActionName,
+          extras: {_mediaIdKey: state.favoriteId},
+        ),
+      if (canControlPlayback) ...[
+        MediaControl.skipToPrevious,
+        if (audioPlayer.playing) MediaControl.pause else MediaControl.play,
+        MediaControl.skipToNext,
+      ],
+      if (desktopLyrics != null)
+        MediaControl.custom(
+          androidIcon: desktopLyrics
+              ? 'drawable/ic_media_desktop_lyrics_on'
+              : 'drawable/ic_media_desktop_lyrics_off',
+          label: desktopLyrics ? '关闭桌面歌词' : '开启桌面歌词',
+          name: _desktopLyricsActionName,
+        ),
+    ];
+  }
+
   PlaybackState _playbackStateForEvent(PlaybackEvent event) {
     final state = _notificationControlState();
     _lastControlState = state;
-    final liked = state.liked;
-    final desktopLyrics = state.desktopLyrics;
     final canControlPlayback =
         !_startupNotificationEnabled || _startupSourceReady;
     return PlaybackState(
-      controls: [
-        if (canControlPlayback && liked != null)
-          MediaControl.custom(
-            androidIcon: liked
-                ? 'drawable/ic_media_favorite_on'
-                : 'drawable/ic_media_favorite_off',
-            label: liked ? '从我喜欢移除' : '添加到我喜欢',
-            name: _favoriteActionName,
-            extras: {_mediaIdKey: state.favoriteId},
-          ),
-        if (canControlPlayback) ...[
-          MediaControl.skipToPrevious,
-          if (audioPlayer.playing) MediaControl.pause else MediaControl.play,
-          MediaControl.skipToNext,
-        ],
-        if (canControlPlayback && desktopLyrics != null)
-          MediaControl.custom(
-            androidIcon: desktopLyrics
-                ? 'drawable/ic_media_desktop_lyrics_on'
-                : 'drawable/ic_media_desktop_lyrics_off',
-            label: desktopLyrics ? '关闭桌面歌词' : '开启桌面歌词',
-            name: _desktopLyricsActionName,
-          ),
-      ],
+      controls: _notificationControls(
+        state,
+        canControlPlayback: canControlPlayback,
+      ),
       systemActions: canControlPlayback
           ? const {
               MediaAction.seek,

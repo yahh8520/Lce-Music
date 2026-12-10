@@ -136,6 +136,7 @@ void main() {
       'title': '歌名',
       'artist': '歌手',
       'canPlay': false,
+      'customActions': [],
     });
     await handler.play();
     expect(playRequests, 0);
@@ -150,6 +151,7 @@ void main() {
       'title': '歌名',
       'artist': '歌手',
       'canPlay': true,
+      'customActions': [],
     });
     expect(handler.playbackState.value.controls, contains(MediaControl.play));
     expect(handler.playbackState.value.playing, isFalse);
@@ -161,6 +163,87 @@ void main() {
     final count = calls.length;
     await handler.showStartupNotification();
     expect(calls.length, count);
+  });
+
+  test('恢复音源前可以操作收藏和桌面歌词，启动卡片随状态刷新', () async {
+    var liked = false;
+    var desktopLyrics = false;
+    handler.attachNotificationControls(
+      favoriteState: (_) => liked,
+      onToggleFavorite: (song) async {
+        liked = !liked;
+        handler.refreshMediaControls();
+      },
+      isDesktopLyricsEnabled: () => desktopLyrics,
+      onToggleDesktopLyrics: () async {
+        desktopLyrics = !desktopLyrics;
+        handler.refreshMediaControls();
+      },
+    );
+
+    await handler.showStartupNotification(restoredSong: song);
+
+    final initialActions =
+        (calls.single.arguments as Map)['customActions'] as List;
+    expect(initialActions, [
+      {
+        'name': 'toggleFavorite',
+        'label': '添加到我喜欢',
+        'icon': 'drawable/ic_media_favorite_off',
+        'mediaId': song.hash,
+      },
+      {
+        'name': 'toggleDesktopLyrics',
+        'label': '开启桌面歌词',
+        'icon': 'drawable/ic_media_desktop_lyrics_off',
+      },
+    ]);
+    expect((calls.single.arguments as Map)['canPlay'], isFalse);
+    expect(
+      handler.playbackState.value.controls.map((control) => control.action),
+      [MediaAction.custom, MediaAction.custom],
+    );
+
+    await handler.customAction('toggleFavorite', {'mediaId': 'old-song'});
+    expect(liked, isFalse);
+    expect(calls, hasLength(1));
+
+    await handler.customAction('toggleFavorite', {'mediaId': song.hash});
+    await handler.customAction('toggleDesktopLyrics');
+    expect(liked, isTrue);
+    expect(desktopLyrics, isTrue);
+    expect(calls, hasLength(3));
+    final updatedActions =
+        (calls.last.arguments as Map)['customActions'] as List;
+    expect(updatedActions.map((action) => action['label']), [
+      '从我喜欢移除',
+      '关闭桌面歌词',
+    ]);
+    expect(updatedActions.map((action) => action['icon']), [
+      'drawable/ic_media_favorite_on',
+      'drawable/ic_media_desktop_lyrics_on',
+    ]);
+    handler.refreshMediaControls();
+    expect(calls, hasLength(3));
+
+    await handler.loadSong(
+      song: song,
+      url: 'https://example.test/song.mp3',
+      queueSongs: [song],
+      queueIndex: 0,
+    );
+    expect((calls.last.arguments as Map)['canPlay'], isTrue);
+    expect((calls.last.arguments as Map)['customActions'], updatedActions);
+    expect(
+      handler.playbackState.value.controls.map((control) => control.action),
+      [
+        MediaAction.custom,
+        MediaAction.skipToPrevious,
+        MediaAction.play,
+        MediaAction.skipToNext,
+        MediaAction.custom,
+      ],
+    );
   });
 
   test('关闭启动卡片后停止发布，重新打开应用时可再次显示', () async {
@@ -183,6 +266,7 @@ void main() {
       'title': '歌名',
       'artist': '歌手',
       'canPlay': false,
+      'customActions': [],
     });
   });
 }
