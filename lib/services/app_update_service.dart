@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
@@ -11,6 +12,11 @@ class AppUpdateService {
   AppUpdateService({http.Client? client}) : _client = client;
 
   static final shared = AppUpdateService();
+  static final _repositoryUri = Uri.https(
+    'github.com',
+    '/${AppConfig.githubRepository}',
+  );
+  static const _starPromptOpenedKey = 'update_star_prompt_opened';
   static final _manifestUri = Uri.https(
     'github.com',
     '/${AppConfig.githubRepository}/releases/latest/download/lce-music-update.json',
@@ -92,6 +98,37 @@ class AppUpdateService {
       updateContent: notes is String ? notes : '',
       downloadUri: downloadUri,
     );
+  }
+
+  Future<bool> shouldShowStarPrompt() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_starPromptOpenedKey) != true;
+    } catch (_) {
+      // 读取偏好失败时跳过可选引导，仍展示更新说明和下载入口。
+      return false;
+    }
+  }
+
+  Future<bool> openRepository({bool fromStarPrompt = false}) async {
+    try {
+      final opened = await launchUrl(
+        _repositoryUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened || !fromStarPrompt) return opened;
+    } catch (_) {
+      return false;
+    }
+
+    // 仅记录引导已成功跳转，跨版本生效，不代表用户已经点了 Star。
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_starPromptOpenedKey, true);
+    } catch (_) {
+      // 偏好保存失败不影响已完成的跳转。
+    }
+    return true;
   }
 
   Future<void> openDownloadInBrowser(AppVersionInfo version) async {

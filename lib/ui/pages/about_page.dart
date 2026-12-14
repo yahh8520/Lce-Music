@@ -2,21 +2,14 @@ import 'package:flutter/material.dart';
 import '../widgets/liquid_glass_ui.dart';
 import '../design_tokens.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
 import '../../services/app_update_service.dart';
 import '../widgets/app_update_widgets.dart';
-import '../widgets/toast.dart';
 import '../adaptive_layout.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
-
-  static final Uri _repositoryUri = Uri.https(
-    'github.com',
-    '/${AppConfig.githubRepository}',
-  );
 
   @override
   State<AboutPage> createState() => _AboutPageState();
@@ -45,16 +38,6 @@ class _AboutPageState extends State<AboutPage> {
       if (mounted) {
         setState(() => _changelogLoaded = true);
       }
-    }
-  }
-
-  Future<void> _openRepository(BuildContext context) async {
-    final opened = await launchUrl(
-      AboutPage._repositoryUri,
-      mode: LaunchMode.externalApplication,
-    );
-    if (!opened) {
-      Toast.error('无法打开 GitHub 仓库链接');
     }
   }
 
@@ -148,9 +131,9 @@ class _AboutPageState extends State<AboutPage> {
                           : AppConfig.apiBaseUrl,
                     ),
                     _InfoLinkRow(
-                      label: 'GitHub',
+                      label: 'GitHub Star',
                       value: AppConfig.githubRepository,
-                      onTap: () => _openRepository(context),
+                      onTap: () => openGitHubRepository(AppUpdateService.shared),
                     ),
                   ],
                 ),

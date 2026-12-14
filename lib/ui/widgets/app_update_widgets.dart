@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../design_tokens.dart';
 
+import '../../config/app_config.dart';
 import '../../models/app_version.dart';
 import '../../services/app_update_service.dart';
 import 'toast.dart';
@@ -69,9 +70,7 @@ class AppUpdateBanner extends StatelessWidget {
   }
 }
 
-Future<void> checkAppUpdateManually({
-  required BuildContext context,
-}) async {
+Future<void> checkAppUpdateManually({required BuildContext context}) async {
   if (!AppUpdateService.isSupportedPlatform) {
     return;
   }
@@ -103,11 +102,23 @@ Future<void> checkAppUpdateManually({
   }
 }
 
+Future<void> openGitHubRepository(
+  AppUpdateService service, {
+  bool fromStarPrompt = false,
+}) async {
+  if (!await service.openRepository(fromStarPrompt: fromStarPrompt)) {
+    Toast.error('无法打开 GitHub 仓库链接');
+  }
+}
+
 Future<void> showAppUpdateDialog({
   required BuildContext context,
   required AppUpdateService service,
   required AppVersionInfo version,
-}) {
+}) async {
+  final showStarPrompt = await service.shouldShowStarPrompt();
+  if (!context.mounted) return;
+
   return showDialog<void>(
     context: context,
     builder: (dialogContext) {
@@ -127,33 +138,187 @@ Future<void> showAppUpdateDialog({
         }
       }
 
+      final theme = Theme.of(dialogContext);
+      final colors = theme.colorScheme;
       return AlertDialog(
-        icon: const Icon(Icons.system_update_alt_rounded),
-        title: Text('发现新版本 ${version.versionName}'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 360),
-          child: SingleChildScrollView(
-            child: _MarkdownContent(
+        scrollable: true,
+        insetPadding: const EdgeInsets.all(20),
+        constraints: const BoxConstraints.tightFor(width: 420),
+        iconPadding: const EdgeInsets.only(top: 18, bottom: 6),
+        icon: Icon(
+          Icons.file_download_outlined,
+          size: 44,
+          color: colors.primary,
+        ),
+        titlePadding: const EdgeInsets.symmetric(horizontal: 18),
+        title: Text(
+          '发现新版本 ${version.versionName}',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.headlineMedium,
+        ),
+        contentPadding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('本次更新', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            _MarkdownContent(
               data: version.updateContent.trim().isEmpty
                   ? '暂无更新说明'
                   : version.updateContent,
             ),
-          ),
+            if (showStarPrompt) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _GitHubStarCard(
+                onTap: () =>
+                    openGitHubRepository(service, fromStarPrompt: true),
+              ),
+            ],
+          ],
         ),
+        actionsPadding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('以后再说'),
-          ),
-          FilledButton.icon(
-            onPressed: startUpdate,
-            icon: const Icon(Icons.download_rounded),
-            label: const Text('立即更新'),
+          Row(
+            children: [
+              Expanded(
+                flex: 4,
+                child: TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onSurfaceVariant,
+                    textStyle: theme.textTheme.titleSmall,
+                  ),
+                  child: const Text('以后再说'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 5,
+                child: FilledButton.icon(
+                  onPressed: startUpdate,
+                  style: FilledButton.styleFrom(
+                    textStyle: theme.textTheme.titleSmall,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                  ),
+                  icon: const Icon(Icons.download_rounded),
+                  label: const Text('立即更新'),
+                ),
+              ),
+            ],
           ),
         ],
       );
     },
   );
+}
+
+class _GitHubStarCard extends StatelessWidget {
+  const _GitHubStarCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final gold = dark ? const Color(0xFFFFD36A) : const Color(0xFF825200);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFB300).withValues(alpha: dark ? .08 : .09),
+        border: Border.all(color: gold.withValues(alpha: .7)),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.star_rounded, size: 26, color: gold),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  '喜欢 ${AppConfig.appName}？',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: dark ? const Color(0xFFFFF1CE) : gold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '如果这个项目对你有帮助，欢迎在 GitHub 点亮一颗星。你的支持是我持续更新的动力！',
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          OutlinedButton(
+            onPressed: onTap,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: gold,
+              textStyle: theme.textTheme.titleSmall?.copyWith(fontSize: 15),
+              side: BorderSide(color: gold),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CustomPaint(
+                  size: const Size.square(18),
+                  painter: _GitHubMark(gold),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                const Flexible(
+                  child: Text('前往 GitHub Star', textAlign: TextAlign.center),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                const Icon(Icons.north_east_rounded, size: 18),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GitHubMark extends CustomPainter {
+  const _GitHubMark(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    final mark = Path()
+      ..moveTo(9, 23.6)
+      ..arcToPoint(
+        const Offset(15, 23.6),
+        radius: const Radius.circular(12),
+        largeArc: true,
+      )
+      ..lineTo(15, 20)
+      ..quadraticBezierTo(15, 18, 14, 17.4)
+      ..cubicTo(20, 16.8, 21, 11, 18.4, 8.2)
+      ..quadraticBezierTo(19, 6.4, 18.4, 5)
+      ..quadraticBezierTo(17, 5, 15, 6.4)
+      ..quadraticBezierTo(12, 5.6, 9, 6.4)
+      ..quadraticBezierTo(7, 5, 5.6, 5)
+      ..quadraticBezierTo(5, 6.4, 5.6, 8.2)
+      ..cubicTo(3, 11, 4, 16.8, 10, 17.4)
+      ..quadraticBezierTo(9.3, 18, 9.2, 19)
+      ..cubicTo(6, 20, 7, 17, 4.3, 17)
+      ..cubicTo(6.5, 18.2, 5, 21, 9, 20.4)
+      ..close();
+    canvas.drawPath(mark, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_GitHubMark oldDelegate) => oldDelegate.color != color;
 }
 
 class _MarkdownContent extends StatelessWidget {
@@ -191,9 +356,10 @@ class _MarkdownContent extends StatelessWidget {
         children.add(_Heading(line: trimmed));
       } else if (RegExp(r'^[-*+]\s+').hasMatch(trimmed)) {
         children.add(_BulletLine(text: trimmed.substring(2).trim()));
-      } else if (RegExp(r'^\d+\.\s+').hasMatch(trimmed)) {
-        final text = trimmed.replaceFirst(RegExp(r'^\d+\.\s+'), '');
-        children.add(_BulletLine(text: text, ordered: true));
+      } else if (RegExp(r'^(\d+\.)\s+').firstMatch(trimmed) case final item?) {
+        children.add(
+          _BulletLine(text: trimmed.substring(item.end), marker: item[1]),
+        );
       } else {
         children.add(_Paragraph(text: trimmed));
       }
@@ -260,10 +426,10 @@ class _Paragraph extends StatelessWidget {
 }
 
 class _BulletLine extends StatelessWidget {
-  const _BulletLine({required this.text, this.ordered = false});
+  const _BulletLine({required this.text, this.marker});
 
   final String text;
-  final bool ordered;
+  final String? marker;
 
   @override
   Widget build(BuildContext context) {
@@ -272,15 +438,23 @@ class _BulletLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 18,
-            child: Text(
-              ordered ? '1.' : '•',
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w800),
+          if (marker case final number?)
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: Text(
+                number,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(7, 7, 8, 0),
+              child: Icon(
+                Icons.circle,
+                size: 7,
+                color: Theme.of(context).colorScheme.primary,
+              ),
             ),
-          ),
           Expanded(
             child: RichText(
               text: _inlineSpan(
