@@ -1,0 +1,37 @@
+lib/services/music_audio_handler.dart
+  ae1b112cb0c21430 579-582,584,592-596
+test/desktop_lyrics_test.dart
+  ae1b112cb0c21430 444
+test/startup_media_notification_test.dart
+  ae1b112cb0c21430 206,238-249
+android/app/src/main/java/com/ryanheise/audioservice/StartupMediaNotification.java
+  ae1b112cb0c21430 17,83,85,87,89,92,112-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.6",
+  "base_commit_sha": "4198460263b6e030bac888834b645874e2def3fd",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 44,
+      "total_deletions": 24,
+      "accepted_lines": 44,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.cvte.com/cas/fb70617bceb5bd2b08be722bc9e6516cd2e94269e2c5b2ef11452d8206b5dd6c",
+      "token_usage": {
+        "input_tokens": 5033554,
+        "output_tokens": 535307,
+        "cache_read_tokens": 317420544,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
