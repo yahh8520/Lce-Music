@@ -48,6 +48,20 @@ class _TestPlayer extends PlayerController {
   _TestPlayer(MusicApi api) : super(api, MusicAudioHandler());
 
   final transportActions = <String>[];
+  Song? requestedSong;
+  List<Song>? requestedQueue;
+
+  @override
+  Future<void> playSong(
+    Song song, {
+    List<Song>? queue,
+    bool preservePersonalFmSession = false,
+    QueueOrigin? origin,
+    bool userInitiated = true,
+  }) async {
+    requestedSong = song;
+    requestedQueue = queue;
+  }
 
   @override
   Future<void> previous() async {
@@ -410,6 +424,57 @@ void main() {
     await theme.setMiniPlayerFavoriteVisible(false);
     await tester.pump();
     expect(favorite, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('下载列表点击歌曲或播放按钮只按当前排序播放已完成歌曲', (tester) async {
+    DownloadEntry entry(String title, int day, DownloadStatus status) {
+      return DownloadEntry(
+        song: Song(id: title, title: title, artist: '歌手', hash: title),
+        quality: AudioQuality.standard,
+        status: status,
+        downloadedAt: DateTime.utc(2026, 10, day),
+        progress: 0.5,
+      );
+    }
+
+    final older = entry('较早', 1, DownloadStatus.downloaded);
+    final newer = entry('最新', 2, DownloadStatus.downloaded);
+    final downloads = _TestDownloads(api, [
+      older,
+      entry('下载失败', 3, DownloadStatus.failed),
+      entry('下载中', 4, DownloadStatus.downloading),
+      newer,
+    ]);
+    addTearDown(downloads.dispose);
+    player.queue = [_song];
+    await pumpPage(
+      tester,
+      DownloadedSongsPage(
+        api: api,
+        auth: auth,
+        player: player,
+        downloads: downloads,
+      ),
+    );
+    await tester.tap(find.text('最新'));
+    expect(player.requestedSong, same(newer.song));
+    expect(player.requestedQueue, [newer.song, older.song]);
+    final previous = player.requestedQueue;
+
+    await tester.tap(find.byTooltip('下载排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('下载时间升序'),
+        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.play_circle_fill_rounded).first);
+    expect(player.requestedSong, same(older.song));
+    expect(player.requestedQueue, [older.song, newer.song]);
+    expect(previous, [newer.song, older.song]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
