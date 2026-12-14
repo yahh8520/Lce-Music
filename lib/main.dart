@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'config/app_config.dart';
 import 'models/music_models.dart';
+import 'models/playback_feedback.dart';
 import 'controllers/auth_controller.dart';
 import 'controllers/download_controller.dart';
 import 'controllers/player_controller.dart';
@@ -27,6 +28,7 @@ import 'ui/app_theme.dart';
 import 'ui/pages/app_shell.dart';
 import 'ui/pages/login_page.dart';
 import 'ui/widgets/favorite_button.dart';
+import 'ui/widgets/playback_feedback.dart';
 import 'ui/widgets/toast.dart';
 
 Future<void> main() async {
@@ -91,6 +93,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   late final ThemeController _theme;
   late final LocalMusicController _localMusic;
   (Song, Duration?, bool)? _lastNetEaseFeedback;
+  PlaybackFeedback? _lastPlaybackFeedback;
   bool _wasBackgrounded = false;
 
   @override
@@ -110,7 +113,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
       ..localMusic = _localMusic;
     _theme = widget.themeController;
     _wireSystemMediaControls();
-    _player.addListener(_showNetEasePlaybackFeedback);
+    _player.addListener(_showPlaybackFeedback);
     _auth.restore();
     _downloads.initialize();
     _restorePlaybackState();
@@ -141,8 +144,23 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     widget.audioHandler.refreshMediaControls();
   }
 
-  /// 搜索页点歌和播放器切音质均通过根导航显示反馈。
-  void _showNetEasePlaybackFeedback() {
+  void _showPlaybackFeedback() {
+    // 切歌可能发生在任意页面，同一次失败只提示一次，并保留失败时的歌曲信息。
+    final issue = _player.playbackFeedback;
+    if (issue != _lastPlaybackFeedback) {
+      _lastPlaybackFeedback = issue;
+      if (issue != null) {
+        final failedSong = issue.song;
+        showPlaybackFeedback(
+          issue,
+          openNetEase:
+              failedSong != null && failedSong.source == SongSource.netease
+              ? () => unawaited(_openNetEaseSong(failedSong))
+              : null,
+        );
+      }
+    }
+    if (issue != null) return;
     final song = _player.currentSong;
     final trial = _player.netEaseTrialDuration;
     final failed = _player.netEasePlaybackFailed;
@@ -319,7 +337,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_refreshSystemMediaControls);
-    _player.removeListener(_showNetEasePlaybackFeedback);
+    _player.removeListener(_showPlaybackFeedback);
     widget.audioHandler.detachNotificationControls();
     _auth.dispose();
     // 退出前保存播放状态

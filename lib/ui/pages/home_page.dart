@@ -470,12 +470,9 @@ class _HomePageState extends State<HomePage> {
 
     setState(() => _isStartingPersonalFm = true);
     try {
-      final success = await widget.player.startPersonalFm(
+      await widget.player.startPersonalFm(
         initialSongs: _personalFmPreviewSongs,
       );
-      if (!success) {
-        Toast.error(widget.player.errorMessage ?? '私人 FM 加载失败，请稍后再试');
-      }
     } finally {
       if (mounted) {
         setState(() => _isStartingPersonalFm = false);

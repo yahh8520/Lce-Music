@@ -138,6 +138,7 @@ class _Handler extends Fake implements MusicAudioHandler {
   String? loadedUrl;
   Duration? lastSeek;
   Completer<void>? sourceLoad;
+  Object? Function(Song)? loadError;
   Completer<void>? pendingSeek;
   Completer<void>? pendingPlay;
   @override
@@ -151,6 +152,7 @@ class _Handler extends Fake implements MusicAudioHandler {
     required int queueIndex,
   }) async {
     await sourceLoad?.future;
+    if (loadError?.call(song) case final error?) throw error;
     needsStartupSource = false;
     loadedSong = song;
     loadedUrl = url;
@@ -773,6 +775,146 @@ void main() {
     hash: 'LOCAL_C',
     source: SongSource.netease,
   );
+
+  group('自动切歌容错', () {
+    const bad1 = Song(id: '1', title: '失效一', artist: '歌手', hash: 'K1');
+    const bad2 = Song(id: '2', title: '失效二', artist: '歌手', hash: 'K2');
+    const bad3 = Song(id: '3', title: '失效三', artist: '歌手', hash: 'K3');
+    var attempts = 0;
+
+    setUp(() async {
+      await player.settingsRestored;
+      attempts = 0;
+      api.onSongUrl = (_) async {
+        attempts++;
+        return const PlayUrl(url: '', hash: 'unavailable');
+      };
+    });
+
+    Future<void> finishTrack() async {
+      handler.audioPlayer.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+
+    test('空地址和解码失败连续跳过，恢复成功后下一次计数归零', () async {
+      final queue = [localA, bad1, localB, localC, bad2, bad3];
+      handler.loadError = (song) =>
+          song == localB ? PlayerException(7, 'decode error', null) : null;
+      await player.playSong(localA, queue: queue);
+      await finishTrack();
+      expect(player.queue, same(queue));
+      expect(player.currentSong, same(localC));
+      expect(handler.loadedSong, same(localC));
+      expect(handler.audioPlayer.playing, isTrue);
+      expect(player.errorMessage, isNull);
+      expect(player.playbackFeedback?.message, contains('跳过 2 首'));
+      expect(player.playbackFeedback?.details, contains('没有可播放地址'));
+      expect(player.playbackFeedback?.details, contains('(7) decode error'));
+      await finishTrack();
+      expect(player.currentSong, same(localA));
+      expect(handler.automaticPlays, 3);
+      expect(attempts, 3);
+    });
+
+    test('连续三首失败后暂停，不再自动请求，再点播放重试失败歌曲', () async {
+      await player.playSong(localA, queue: [localA, bad1, bad2, bad3, localC]);
+      await finishTrack();
+      expect(attempts, 3);
+      expect(player.currentSong, same(bad3));
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(player.errorMessage, contains('连续 3 首'));
+      expect(player.playbackFeedback?.details, contains('失效三'));
+      api.onSongUrl = (_) async =>
+          const PlayUrl(url: 'https://example.test/retry', hash: 'K3');
+      await player.togglePlay();
+      expect(handler.loadedSong, same(bad3));
+      expect(player.playbackFeedback, isNull);
+    });
+
+    test('短队列不绕回刚播放的歌曲，单曲循环不尝试下一首', () async {
+      await player.playSong(localA, queue: [localA, bad1]);
+      player.playbackMode = PlaybackMode.singleLoop;
+      await finishTrack();
+      expect(attempts, 0);
+      expect(player.currentSong, same(localA));
+      player.playbackMode = PlaybackMode.playlistLoop;
+      await finishTrack();
+      expect(attempts, 1);
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(player.errorMessage, contains('停止'));
+    });
+
+    test('随机播放全部不可用时有限停止', () async {
+      await player.playSong(localA, queue: [localA, bad1, bad2, bad3]);
+      player.cyclePlaybackMode();
+      await finishTrack();
+      expect(attempts, 3);
+      expect(handler.audioPlayer.playing, isFalse);
+    });
+
+    test('手动点歌和手动切歌失败保留原曲、中文提示和异常', () async {
+      api.onSongUrl = (_) async => throw TimeoutException('request failed');
+      await player.playSong(localA, queue: [localA, bad1, localB]);
+      await player.next();
+      expect(player.currentSong, same(bad1));
+      expect(player.errorMessage, contains('连接超时'));
+      expect(player.playbackFeedback?.details, contains('request failed'));
+      await player.playSong(bad1);
+      expect(player.currentSong, same(bad1));
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('无法获得音频焦点时停在当前曲，不消耗后续队列', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await player.playSong(localA, queue: [localA, localB, localC]);
+      session.focusGranted = false;
+      await finishTrack();
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(player.currentSong, same(localB));
+      expect(player.errorMessage, contains('音频被占用'));
+      expect(player.playbackFeedback?.details, contains('音频焦点'));
+      final lookups = api.netEaseQualities.length;
+      session.focusGranted = true;
+      await player.play();
+      expect(handler.audioPlayer.playing, isTrue);
+      expect(api.netEaseQualities, hasLength(lookups));
+    });
+
+    test('自动取址期间用户暂停，不得再换歌或起播', () async {
+      final pending = Completer<PlayUrl>();
+      api.onSongUrl = (_) => pending.future;
+      await player.playSong(localA, queue: [localA, bad1, localB]);
+      await finishTrack();
+      await player.pause();
+      pending.completeError(StateError('迟到的错误'));
+      await Future<void>.delayed(Duration.zero);
+      expect(player.currentSong, same(bad1));
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(player.playbackFeedback, isNull);
+    });
+
+    test('自动取址期间手动点歌，旧请求失败不能覆盖新队列', () async {
+      final pending = Completer<PlayUrl>();
+      api.onSongUrl = (_) => pending.future;
+      await player.playSong(localA, queue: [localA, bad1, localB]);
+      await finishTrack();
+      await player.playSong(localC, queue: [localC]);
+      pending.completeError(StateError('旧请求失效'));
+      await Future<void>.delayed(Duration.zero);
+      expect(player.currentSong, same(localC));
+      expect(player.playbackFeedback, isNull);
+      expect(handler.automaticPlays, 2);
+    });
+
+    test('私人 FM 新批次首歌不可用，跳到同批次下一首', () async {
+      await player.startPersonalFm(initialSongs: [localA]);
+      api.recommendations = Completer<List<Song>>()..complete([bad1, localC]);
+      await finishTrack();
+      expect(player.currentSong, same(localC));
+      expect(player.isPersonalFmActive, isTrue);
+      expect(handler.automaticPlays, 2);
+    });
+  });
 
   test('下一首播放将前面的歌曲移到当前歌曲之后，不重复插入', () async {
     await player.settingsRestored;

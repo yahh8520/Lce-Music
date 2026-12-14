@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/shuffle_cycle.dart';
 import '../models/music_models.dart';
+import '../models/playback_feedback.dart';
 import '../services/audio_effects_service.dart';
 import '../services/cache_service.dart';
 import '../services/cover_service.dart';
@@ -526,8 +527,12 @@ class PlayerController extends ChangeNotifier {
   DateTime? _sleepTimerEnd;
   bool _sleepFinishCurrentSong = false;
   bool _sleepFinishCurrentSongOption = false;
-  String? errorMessage;
+  PlaybackFeedback? _playbackFeedback;
+  PlaybackFeedback? get playbackFeedback => _playbackFeedback;
+  String? get errorMessage =>
+      _playbackFeedback?.skipped == true ? null : _playbackFeedback?.message;
   Duration? _netEaseTrialDuration;
+  bool _sourceLoadFailed = false;
   bool _netEasePlaybackFailed = false;
   Duration? get netEaseTrialDuration => _netEaseTrialDuration;
   bool get netEasePlaybackFailed => _netEasePlaybackFailed;
@@ -728,6 +733,7 @@ class PlayerController extends ChangeNotifier {
     QueueOrigin? origin,
     required bool userInitiated,
     required bool fromSystemControls,
+    bool autoAdvance = false,
   }) async {
     if (userInitiated) _handleManualPlay();
     final intentSerial = _playbackIntentSerial;
@@ -752,7 +758,7 @@ class PlayerController extends ChangeNotifier {
     climax = null;
     _playCacheTimer?.cancel();
     unawaited(downloadController?.cancelActivePlayCache());
-    errorMessage = null;
+    _playbackFeedback = null;
     final replacesQueue =
         queue != null && queue.isNotEmpty && !_isSameQueue(queue, this.queue);
     final previousSong = currentSong;
@@ -805,6 +811,7 @@ class PlayerController extends ChangeNotifier {
     unawaited(_syncDesktopLyricsVisibility());
     unawaited(_loadClimax(song));
 
+    var loadingSource = true;
     try {
       String url;
       ({String url, AudioQuality quality})? network;
@@ -864,6 +871,7 @@ class PlayerController extends ChangeNotifier {
           queueIndex: currentIndex,
         );
         if (requestSerial != _playRequestSerial) return;
+        loadingSource = false;
         _netEaseTrialDuration = trialDuration;
         debugPrint(
           '[Lce Music][playback] request=$requestSerial source-loaded '
@@ -903,8 +911,18 @@ class PlayerController extends ChangeNotifier {
     } catch (error) {
       if (requestSerial != _playRequestSerial) return;
       debugPrint('[Lce Music][playback] request=$requestSerial failed: $error');
-      errorMessage = error.toString();
-      _netEasePlaybackFailed = song.source == SongSource.netease;
+      // 只有自动续播的音源失败可以换歌。焦点、暂停和被新请求打断都不能跳歌。
+      _sourceLoadFailed = loadingSource || error is PlayerException;
+      if (autoAdvance &&
+          _sourceLoadFailed &&
+          error is! PlayerInterruptedException) {
+        // 引擎可能仍停留在上一首的 completed，不能再启动一条自动切歌链路。
+        _completedPlayRequest = requestSerial;
+        rethrow;
+      }
+      _playbackFeedback = PlaybackFeedback.failure(error, song: song);
+      _netEasePlaybackFailed =
+          _sourceLoadFailed && song.source == SongSource.netease;
       unawaited(_audioHandler.pause());
       notifyListeners();
     } finally {
@@ -918,6 +936,7 @@ class PlayerController extends ChangeNotifier {
     _completionFallbackTimer?.cancel();
     isPreparing = true;
     _isChangingSource = true;
+    _sourceLoadFailed = false;
     _netEasePlaybackFailed = false;
     return ++_playRequestSerial;
   }
@@ -998,7 +1017,7 @@ class PlayerController extends ChangeNotifier {
 
     _isLoadingPersonalFm = true;
     final requestSerial = ++_personalFmRequestSerial;
-    errorMessage = null;
+    _playbackFeedback = null;
     notifyListeners();
     try {
       final songs = initialSongs?.isNotEmpty == true
@@ -1009,7 +1028,7 @@ class PlayerController extends ChangeNotifier {
         return false;
       }
       if (songs.isEmpty) {
-        errorMessage = '暂时没有新的私人 FM 推荐';
+        _playbackFeedback = const PlaybackFeedback('暂时没有新的私人 FM 推荐');
         return false;
       }
 
@@ -1023,7 +1042,7 @@ class PlayerController extends ChangeNotifier {
       return errorMessage == null;
     } catch (error) {
       if (requestSerial == _personalFmRequestSerial) {
-        errorMessage = error.toString();
+        _playbackFeedback = PlaybackFeedback.failure(error);
       }
       return false;
     } finally {
@@ -1587,11 +1606,16 @@ class PlayerController extends ChangeNotifier {
         song != null &&
         (_restoringSource != null || _audioHandler.needsStartupSource);
     if (!waitForRestore &&
-        _netEasePlaybackFailed &&
         song != null &&
-        !audioPlayer.playing) {
+        !audioPlayer.playing &&
+        (_netEasePlaybackFailed || _sourceLoadFailed)) {
       // 取址失败后重试当前歌曲，避免继续播放引擎里残留的上一首。
-      await playSong(song);
+      await _playSong(
+        song,
+        preservePersonalFmSession: _isPersonalFmActive,
+        userInitiated: true,
+        fromSystemControls: fromSystemControls,
+      );
       return;
     }
     _cancelAutomaticResume();
@@ -1603,7 +1627,7 @@ class PlayerController extends ChangeNotifier {
     } else {
       _handleManualPlay();
       final intentSerial = _playbackIntentSerial;
-      errorMessage = null;
+      _playbackFeedback = null;
       if (audioPlayer.processingState == ProcessingState.completed) {
         await _audioHandler.seek(Duration.zero);
         _completedPlayRequest = null;
@@ -1619,8 +1643,10 @@ class PlayerController extends ChangeNotifier {
         );
       } catch (error) {
         if (intentSerial != _playbackIntentSerial) return;
-        errorMessage = error.toString();
-        _netEasePlaybackFailed = song?.source == SongSource.netease;
+        _playbackFeedback = PlaybackFeedback.failure(error, song: song);
+        _sourceLoadFailed = _sourceLoadFailed || error is PlayerException;
+        _netEasePlaybackFailed =
+            _sourceLoadFailed && song?.source == SongSource.netease;
         debugPrint('[Lce Music][playback] resume failed: $error');
         notifyListeners();
         if (fromSystemControls &&
@@ -1843,16 +1869,14 @@ class PlayerController extends ChangeNotifier {
         await _audioHandler.seek(Duration.zero);
         return;
       }
-      await playSong(
-        nextSong,
-        queue: queue,
-        preservePersonalFmSession: _isPersonalFmActive,
-        userInitiated: false,
-      );
+      await _playAfterCompletion(nextSong, completedSong);
     } catch (error) {
       if (requestSerial == _playRequestSerial &&
           intentSerial == _playbackIntentSerial) {
-        errorMessage = error.toString();
+        _playbackFeedback = PlaybackFeedback.failure(
+          error,
+          song: completedSong,
+        );
         notifyListeners();
       }
     } finally {
@@ -1861,6 +1885,55 @@ class PlayerController extends ChangeNotifier {
         // 短音源可能在起播确认完成前已经播完，补查当前音源的状态。
         _maybeHandleNativeCompletion();
       }
+    }
+  }
+
+  static const _maxAutoFailures = 3;
+
+  Future<void> _playAfterCompletion(Song first, Song? completed) async {
+    final intent = _playbackIntentSerial;
+    final failures = <PlaybackFeedback>[];
+    final visited = {if (completed != null) _songIdentity(completed)};
+    var candidate = first;
+
+    while (true) {
+      visited.add(_songIdentity(candidate));
+      final pending = _playSong(
+        candidate,
+        queue: queue,
+        preservePersonalFmSession: _isPersonalFmActive,
+        userInitiated: false,
+        fromSystemControls: false,
+        autoAdvance: true,
+      );
+      final request = _playRequestSerial;
+      bool stillCurrent() =>
+          request == _playRequestSerial &&
+          intent == _playbackIntentSerial &&
+          !_resumeBlockedByDisconnect &&
+          !(_interruptionRequiresPause && audioInterruptionEnabled);
+      try {
+        await pending;
+      } catch (error) {
+        if (!stillCurrent()) return;
+        failures.add(PlaybackFeedback.failure(error, song: candidate));
+        // 短队列不绕回刚播完或刚失败的歌曲，随机播放仍沿用已有的抽取顺序。
+        final next = failures.length < _maxAutoFailures ? _nextSong() : null;
+        if (next != null && !visited.contains(_songIdentity(next))) {
+          candidate = next;
+          continue;
+        }
+        _playbackFeedback = PlaybackFeedback.sequence(failures, stopped: true);
+        _netEasePlaybackFailed = candidate.source == SongSource.netease;
+        unawaited(_audioHandler.pause(userInitiated: false));
+        notifyListeners();
+        return;
+      }
+      if (stillCurrent() && failures.isNotEmpty && audioPlayer.playing) {
+        _playbackFeedback = PlaybackFeedback.sequence(failures, stopped: false);
+        notifyListeners();
+      }
+      return;
     }
   }
 
@@ -1919,7 +1992,7 @@ class PlayerController extends ChangeNotifier {
     final requestSerial = _beginSourceChange(
       playbackIntent: resumePlayback ? intentSerial : null,
     );
-    errorMessage = null;
+    _playbackFeedback = null;
     if (song.source == SongSource.netease) {
       _playCacheTimer?.cancel();
       unawaited(downloadController?.cancelActivePlayCache());
@@ -1981,7 +2054,7 @@ class PlayerController extends ChangeNotifier {
       });
     } catch (error) {
       if (requestSerial == _playRequestSerial) {
-        errorMessage = error.toString();
+        _playbackFeedback = PlaybackFeedback.failure(error, song: song);
         _netEasePlaybackFailed = song.source == SongSource.netease;
         notifyListeners();
       }
@@ -3265,7 +3338,7 @@ class PlayerController extends ChangeNotifier {
     _isLoadingPersonalFm = true;
     final requestSerial = ++_personalFmRequestSerial;
     final intentSerial = _playbackIntentSerial;
-    errorMessage = null;
+    _playbackFeedback = null;
     notifyListeners();
     try {
       var incoming = await _api.personalFm(
@@ -3295,20 +3368,24 @@ class PlayerController extends ChangeNotifier {
         additions = _personalFmAdditions(incoming, song);
       }
       if (additions.isEmpty) {
-        errorMessage = '私人 FM 暂时没有新的推荐歌曲';
+        _playbackFeedback = const PlaybackFeedback('私人 FM 暂时没有新的推荐歌曲');
         return;
       }
 
       queue = [...queue, ...additions];
-      await playSong(
-        additions.first,
-        queue: queue,
-        preservePersonalFmSession: true,
-        userInitiated: false,
-      );
+      if (isOverplay) {
+        await _playAfterCompletion(additions.first, song);
+      } else {
+        await playSong(
+          additions.first,
+          queue: queue,
+          preservePersonalFmSession: true,
+          userInitiated: false,
+        );
+      }
     } catch (error) {
       if (requestSerial == _personalFmRequestSerial) {
-        errorMessage = error.toString();
+        _playbackFeedback = PlaybackFeedback.failure(error);
       }
     } finally {
       if (requestSerial == _personalFmRequestSerial) {

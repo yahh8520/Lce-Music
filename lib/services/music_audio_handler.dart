@@ -478,6 +478,7 @@ class MusicAudioHandler extends BaseAudioHandler
     }
 
     if (sessionId == _playSessionId) {
+      if (lastError is PlayerException) throw lastError;
       throw StateError('无法自动开始播放：${lastError ?? '未知错误'}');
     }
   }
