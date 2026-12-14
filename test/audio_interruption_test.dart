@@ -120,6 +120,13 @@ class _Player extends Fake implements AudioPlayer {
 
 class _Handler extends Fake implements MusicAudioHandler {
   @override
+  Future<void> setSongQueue({
+    required List<Song> queueSongs,
+    required int queueIndex,
+    Song? currentSong,
+  }) async {}
+
+  @override
   final _Player audioPlayer = _Player();
   void Function()? _onPause;
   Future<void> Function()? _onPlay;
@@ -728,6 +735,33 @@ void main() {
     hash: 'LOCAL_C',
     source: SongSource.netease,
   );
+
+  test('下一首播放将前面的歌曲移到当前歌曲之后，不重复插入', () async {
+    await player.settingsRestored;
+    player.queue = [localA, localB, localC];
+    player.currentSong = localB;
+    expect(await player.addToQueue(localA), isTrue);
+    expect(player.queue, [localB, localA, localC]);
+    expect(await player.addToQueue(localB), isFalse);
+    await player.next();
+    expect(player.currentSong, same(localA));
+  });
+
+  test('随机播放优先播放指定的下一首，并能返回原曲', () async {
+    await player.settingsRestored;
+    player.queue = [localA, localB, localC];
+    player.currentSong = localB;
+    player.cyclePlaybackMode();
+    expect(player.playbackMode, PlaybackMode.shuffle);
+    await player.addToQueue(localA);
+    await player.next();
+    expect(player.currentSong, same(localA));
+    await player.previous();
+    expect(player.currentSong, same(localB));
+    await player.next();
+    await player.next();
+    expect(player.currentSong, same(localC));
+  });
 
   test('网易云播放和切换音质共用网关并刷新试听时长', () async {
     api.netEaseUrl = const PlayUrl(

@@ -54,6 +54,19 @@ class ShuffleCycle<T> {
     _historyIndex = _history.length - 1;
   }
 
+  void queueNext(Iterable<T> items, {required T current, required T next}) {
+    if (_items.isEmpty) {
+      reset(items, current: current);
+    } else {
+      _items = _unique(items);
+    }
+    markPlayed(current);
+    // 复用随机播放的前进路径，保留本轮播放历史并避免连续插入同一首。
+    final forward = _history.indexOf(next, _historyIndex + 1);
+    if (forward >= 0) _history.removeAt(forward);
+    _history.insert(_historyIndex + 1, next);
+  }
+
   T? next(Iterable<T> items, {T? current}) {
     final normalized = _unique(items);
     if (!_sameItems(_items, normalized)) {

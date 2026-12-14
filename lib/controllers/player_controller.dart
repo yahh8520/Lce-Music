@@ -578,7 +578,9 @@ class PlayerController extends ChangeNotifier {
     return _lastSmoothPosition;
   }
 
-  int get currentIndex {
+  int get currentIndex => _currentIndexIn(queue);
+
+  int _currentIndexIn(List<Song> queue) {
     final song = currentSong;
     if (song == null) {
       return -1;
@@ -1144,17 +1146,16 @@ class PlayerController extends ChangeNotifier {
       nextQueue.removeAt(existingIndex);
     }
 
-    if (nextQueue.isEmpty) {
-      nextQueue.add(song);
-    } else {
-      final index = currentIndex;
-      final insertIndex = index < 0
-          ? 0
-          : (index + 1).clamp(0, nextQueue.length);
-      nextQueue.insert(insertIndex, song);
-    }
-
+    // 移走当前曲之前的歌曲会改变索引，必须按去重后的队列定位。
+    nextQueue.insert(_currentIndexIn(nextQueue) + 1, song);
     queue = nextQueue;
+    if (playbackMode == PlaybackMode.shuffle && currentSong != null) {
+      _shuffleCycle.queueNext(
+        queue.map(_songIdentity).where((identity) => identity.isNotEmpty),
+        current: _songIdentity(currentSong!),
+        next: _songIdentity(song),
+      );
+    }
     await _audioHandler.setSongQueue(
       queueSongs: queue,
       queueIndex: currentIndex,
