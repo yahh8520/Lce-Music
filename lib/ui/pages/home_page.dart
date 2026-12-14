@@ -80,10 +80,8 @@ class _HomePageState extends State<HomePage> {
   var _isLoadingPersonalFmPreview = false;
   var _hasRequestedPersonalFmPreview = false;
   List<Song> _personalFmPreviewSongs = const [];
-  var _isStartingShortVideoFm = false;
-  var _isLoadingShortVideoFmPreview = false;
-  var _hasRequestedShortVideoFmPreview = false;
-  List<Song> _shortVideoFmPreviewSongs = const [];
+  var _isLoadingShortVideoFm = false;
+  Song? _shortVideoFmPreviewSong;
 
   @override
   void initState() {
@@ -103,7 +101,7 @@ class _HomePageState extends State<HomePage> {
     widget.auth.addListener(_handleAuthChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPersonalFmPreview();
-      _loadShortVideoFmPreview();
+      _loadShortVideoFm();
     });
     if (AppUpdateService.isSupportedPlatform) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdates());
@@ -344,7 +342,7 @@ class _HomePageState extends State<HomePage> {
     final fmFuture = !widget.player.isPersonalFmActive
         ? _loadPersonalFmPreview(force: true)
         : Future<void>.value();
-    final shortVideoFuture = _loadShortVideoFmPreview(force: true);
+    final shortVideoFuture = _loadShortVideoFm();
     await Future.wait([future, fmFuture, shortVideoFuture]);
   }
 
@@ -508,63 +506,28 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> _loadShortVideoFmPreview({bool force = false}) async {
-    if (force) {
-      _hasRequestedShortVideoFmPreview = false;
-    }
-    if (!mounted ||
-        _isLoadingShortVideoFmPreview ||
-        _hasRequestedShortVideoFmPreview) {
-      return;
-    }
-
-    _hasRequestedShortVideoFmPreview = true;
-    setState(() => _isLoadingShortVideoFmPreview = true);
+  Future<void> _loadShortVideoFm({bool play = false}) async {
+    if (!mounted || _isLoadingShortVideoFm) return;
+    setState(() => _isLoadingShortVideoFm = true);
     try {
+      // 预览只保留首歌。点击时和电台页一样重新取歌，用同一批结果更新卡片和队列。
       final songs = await widget.api.fmSongs(_shortVideoFmStation);
-      if (!mounted) {
-        return;
-      }
-      if (songs.isNotEmpty) {
-        setState(() => _shortVideoFmPreviewSongs = songs);
-      } else {
-        _hasRequestedShortVideoFmPreview = false;
-      }
-    } catch (_) {
-      _hasRequestedShortVideoFmPreview = false;
-    } finally {
-      if (mounted) {
-        setState(() => _isLoadingShortVideoFmPreview = false);
-      }
-    }
-  }
-
-  Future<void> _startShortVideoFm() async {
-    if (_isStartingShortVideoFm) {
-      return;
-    }
-    setState(() => _isStartingShortVideoFm = true);
-    try {
-      var songs = _shortVideoFmPreviewSongs;
-      if (songs.isEmpty) {
-        songs = await widget.api.fmSongs(_shortVideoFmStation);
-        if (mounted && songs.isNotEmpty) {
-          setState(() => _shortVideoFmPreviewSongs = songs);
-        }
-      }
       if (!mounted) return;
       if (songs.isEmpty) {
-        Toast.info('短视频热门歌电台暂时没有可播放歌曲');
+        if (play) Toast.info('短视频热门歌电台暂时没有可播放歌曲');
         return;
       }
-      await widget.player.playSong(songs.first, queue: songs);
+      setState(() => _shortVideoFmPreviewSong = songs.first);
+      if (play) {
+        await widget.player.playSong(songs.first, queue: songs);
+      }
     } catch (error) {
-      if (mounted) {
+      if (mounted && play) {
         Toast.error('短视频热门歌加载失败：$error');
       }
     } finally {
       if (mounted) {
-        setState(() => _isStartingShortVideoFm = false);
+        setState(() => _isLoadingShortVideoFm = false);
       }
     }
   }
@@ -653,14 +616,9 @@ class _HomePageState extends State<HomePage> {
                           personalFmPreviewSong: _personalFmPreviewSongs.isEmpty
                               ? null
                               : _personalFmPreviewSongs.first,
-                          onShortVideoFmPlay: _startShortVideoFm,
-                          isShortVideoFmLoading:
-                              _isStartingShortVideoFm ||
-                              _isLoadingShortVideoFmPreview,
-                          shortVideoFmPreviewSong:
-                              _shortVideoFmPreviewSongs.isEmpty
-                                  ? null
-                                  : _shortVideoFmPreviewSongs.first,
+                          onShortVideoFmPlay: () => _loadShortVideoFm(play: true),
+                          isShortVideoFmLoading: _isLoadingShortVideoFm,
+                          shortVideoFmPreviewSong: _shortVideoFmPreviewSong,
                           api: widget.api,
                           player: widget.player,
                           updateVersion: _updateBannerDismissed

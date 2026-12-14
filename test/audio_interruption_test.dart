@@ -203,14 +203,17 @@ class _Downloads extends Fake implements DownloadController {}
 class _LocalMusic extends Fake implements LocalMusicController {}
 
 class _HomePlayer extends ChangeNotifier implements PlayerController {
+  _HomePlayer({required this.autoPlayOnStartupEnabled});
+
   Song? requestedSong;
   List<Song>? requestedQueue;
   bool? requestedByUser;
+  int playCount = 0;
 
   @override
   Future<void> get settingsRestored async {}
   @override
-  bool get autoPlayOnStartupEnabled => true;
+  final bool autoPlayOnStartupEnabled;
   @override
   bool get isPlaying => false;
   @override
@@ -232,6 +235,7 @@ class _HomePlayer extends ChangeNotifier implements PlayerController {
     QueueOrigin? origin,
     bool userInitiated = true,
   }) async {
+    playCount++;
     requestedSong = song;
     requestedQueue = queue;
     requestedByUser = userInitiated;
@@ -258,6 +262,7 @@ class _Api extends Fake implements MusicApi {
   Completer<List<Song>>? recommendations;
   Completer<PlayUrl>? url;
   Completer<DailyRecommend>? daily;
+  Future<List<Song>> Function(FmStation)? onFmSongs;
 
   @override
   Future<DailyRecommend> dailyRecommend() => daily!.future;
@@ -285,7 +290,7 @@ class _Api extends Fake implements MusicApi {
     FmStation station, {
     int offset = -1,
     int size = 20,
-  }) async => [];
+  }) async => onFmSongs?.call(station) ?? const <Song>[];
   @override
   Future<List<FmStation>> fmRecommendedStations() async => [];
   @override
@@ -848,25 +853,26 @@ void main() {
     },
   );
 
-  testWidgets('home startup recommendation is marked as automatic', (
-    tester,
-  ) async {
+  Future<_HomePlayer> showHome(
+    WidgetTester tester, {
+    bool autoPlay = false,
+  }) async {
     debugDefaultTargetPlatformOverride = null;
-    final startupPlayer = _HomePlayer();
+    final homePlayer = _HomePlayer(autoPlayOnStartupEnabled: autoPlay);
     api.daily = Completer<DailyRecommend>();
     final cache = CacheService();
     final auth = AuthController(api, cache)..isRestoring = false;
     final theme = ThemeController();
     addTearDown(auth.dispose);
     addTearDown(theme.dispose);
-    addTearDown(startupPlayer.dispose);
+    addTearDown(homePlayer.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: HomePage(
             api: api,
             auth: auth,
-            player: startupPlayer,
+            player: homePlayer,
             cache: cache,
             theme: theme,
             downloads: _Downloads(),
@@ -878,6 +884,13 @@ void main() {
 
     api.daily!.complete(const DailyRecommend(title: '每日推荐', songs: [localA]));
     await tester.pump();
+    return homePlayer;
+  }
+
+  testWidgets('home startup recommendation is marked as automatic', (
+    tester,
+  ) async {
+    final startupPlayer = await showHome(tester, autoPlay: true);
     // Run the real homepage's post-frame callback and Windows startup delay.
     await tester.pump(const Duration(milliseconds: 350));
     expect(startupPlayer.requestedSong, same(localA));
@@ -885,6 +898,95 @@ void main() {
     expect(startupPlayer.requestedByUser, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  group('首页短视频热歌', () {
+    final card = find.text('短视频热歌');
+    late List<Completer<List<Song>>> requests;
+
+    setUp(() {
+      requests = [];
+      api.onFmSongs = (station) {
+        expect(station.id, '1048');
+        final request = Completer<List<Song>>();
+        requests.add(request);
+        return request.future;
+      };
+    });
+
+    Future<_HomePlayer> showPreview(WidgetTester tester) async {
+      final homePlayer = await showHome(tester);
+      requests.single.complete([localA]);
+      await tester.pumpAndSettle();
+      // 单独运行时，首页首次恢复播放设置会启动两秒超时计时器。
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Artist · A'), findsOneWidget);
+      expect(homePlayer.playCount, 0);
+      return homePlayer;
+    }
+
+    testWidgets('下拉刷新只换预览，不主动播放', (tester) async {
+      final homePlayer = await showPreview(tester);
+      final refresh = tester.widget<RefreshIndicator>(
+        find.byType(RefreshIndicator),
+      );
+      final refreshing = refresh.onRefresh();
+      expect(requests, hasLength(2));
+      requests.last.complete([localB, localC]);
+      await tester.pumpAndSettle();
+      await refreshing;
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Artist · B'), findsOneWidget);
+      expect(homePlayer.playCount, 0);
+    });
+
+    testWidgets('每次点击重新取歌并播放新队列，加载中连点只请求一次', (tester) async {
+      final homePlayer = await showPreview(tester);
+      await tester.tap(card);
+      await tester.pump();
+      await tester.tap(card);
+      expect(requests, hasLength(2));
+      expect(homePlayer.playCount, 0);
+
+      requests.last.complete([localB, localC]);
+      await tester.pumpAndSettle();
+      expect(find.text('Artist · B'), findsOneWidget);
+      expect(homePlayer.requestedSong, same(localB));
+      expect(homePlayer.requestedQueue, [localB, localC]);
+      expect(homePlayer.requestedByUser, isTrue);
+
+      await tester.tap(card);
+      expect(requests, hasLength(3));
+      requests.last.complete([localC, localA]);
+      await tester.pumpAndSettle();
+      expect(find.text('Artist · C'), findsOneWidget);
+      expect(homePlayer.requestedSong, same(localC));
+      expect(homePlayer.requestedQueue, [localC, localA]);
+      expect(homePlayer.playCount, 2);
+    });
+
+    testWidgets('空列表和请求失败保留预览及播放队列，允许再次点击', (tester) async {
+      final homePlayer = await showPreview(tester);
+      await tester.tap(card);
+      requests.last.complete([localB, localC]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(card);
+      requests.last.complete([]);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+      requests.last.completeError(StateError('电台请求失败'));
+      await tester.pumpAndSettle();
+      expect(find.text('Artist · B'), findsOneWidget);
+      expect(homePlayer.requestedQueue, [localB, localC]);
+      expect(homePlayer.playCount, 1);
+
+      await tester.tap(card);
+      requests.last.complete([localC]);
+      await tester.pumpAndSettle();
+      expect(homePlayer.requestedSong, same(localC));
+      expect(homePlayer.playCount, 2);
+    });
   });
 
   test('automatic song request after disconnect stays paused', () async {
