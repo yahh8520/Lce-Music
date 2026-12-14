@@ -130,7 +130,11 @@ class _Handler extends Fake implements MusicAudioHandler {
   final _Player audioPlayer = _Player();
   void Function()? _onPause;
   Future<void> Function()? _onPlay;
+  late Future<void> Function() _onNext;
+  late Future<void> Function() _onPrevious;
   int automaticPlays = 0;
+  @override
+  bool needsStartupSource = false;
   String? loadedUrl;
   Duration? lastSeek;
   Completer<void>? sourceLoad;
@@ -147,6 +151,7 @@ class _Handler extends Fake implements MusicAudioHandler {
     required int queueIndex,
   }) async {
     await sourceLoad?.future;
+    needsStartupSource = false;
     loadedSong = song;
     loadedUrl = url;
     audioPlayer.setProcessingState(ProcessingState.ready);
@@ -168,7 +173,14 @@ class _Handler extends Fake implements MusicAudioHandler {
   }) {
     _onPause = onPause;
     _onPlay = onPlay;
+    _onNext = onNext;
+    _onPrevious = onPrevious;
   }
+
+  @override
+  Future<void> skipToNext() => _onNext();
+  @override
+  Future<void> skipToPrevious() => _onPrevious();
 
   @override
   void detachTransportControls() {}
@@ -244,6 +256,8 @@ class _HomePlayer extends ChangeNotifier implements PlayerController {
   Future<void> get settingsRestored async {}
   @override
   final bool autoPlayOnStartupEnabled;
+  @override
+  bool get canAutoPlayOnStartup => autoPlayOnStartupEnabled && playCount == 0;
   @override
   bool get isPlaying => false;
   @override
@@ -1237,6 +1251,135 @@ void main() {
       expect(handler.automaticPlays, 0);
     },
   );
+
+  group('启动通知卡片', () {
+    setUp(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await player.settingsRestored;
+      player.queue = [player.currentSong!, localB];
+      handler.needsStartupSource = true;
+    });
+
+    test('预加载时连续点击播放只取址一次，恢复进度后只播放一次', () async {
+      var requests = 0;
+      api.onSongUrl = (_) async {
+        requests++;
+        return const PlayUrl(url: 'https://example.test/song', hash: 'HASH');
+      };
+      player.position = const Duration(seconds: 12);
+      handler.pendingSeek = Completer<void>();
+      final restore = player.prepareRestoredSong();
+      final play = handler.play();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.needsStartupSource, isFalse);
+      final again = handler.play();
+      expect(handler.automaticPlays, 0);
+      handler.pendingSeek!.complete();
+      await Future.wait([restore, play, again]);
+      expect(requests, 1);
+      expect(handler.lastSeek, const Duration(seconds: 12));
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('预加载失败后重试当前曲，保留原队列', () async {
+      final queue = player.queue;
+      var requests = 0;
+      api.onSongUrl = (_) async {
+        requests++;
+        return PlayUrl(
+          url: requests == 1 ? '' : 'https://example.test/retry',
+          hash: 'HASH',
+        );
+      };
+      final restore = player.prepareRestoredSong();
+      await handler.play();
+      await restore;
+      expect(requests, 2);
+      expect(handler.loadedUrl, 'https://example.test/retry');
+      expect(player.queue, same(queue));
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('重试失败后停止并给出提示，下次点击仍可重试', () async {
+      final messages = <String>[];
+      messenger.setMockMethodCallHandler(mediaControls, (call) async {
+        messages.add(call.method);
+        return null;
+      });
+      var attempts = 0;
+      api.onSongUrl = (_) async {
+        attempts++;
+        if (attempts <= 2) throw StateError('网络不可用');
+        return const PlayUrl(url: 'https://example.test/retry', hash: 'HASH');
+      };
+      await player.prepareRestoredSong();
+      await handler.play();
+      expect(attempts, 2);
+      expect(handler.automaticPlays, 0);
+      expect(messages, ['showFeedback']);
+      await handler.play();
+      expect(attempts, 3);
+      expect(handler.automaticPlays, 1);
+      expect(player.errorMessage, isNull);
+    });
+
+    test('未预加载也能主动取址，晚到的开机推荐不能抢播', () async {
+      player.autoPlayOnStartupEnabled = true;
+      expect(player.canAutoPlayOnStartup, isTrue);
+      api.url = Completer<PlayUrl>();
+      final play = handler.play();
+      expect(player.canAutoPlayOnStartup, isFalse);
+      api.url!.complete(
+        const PlayUrl(url: 'https://example.test/song', hash: 'HASH'),
+      );
+      await play;
+      expect(handler.loadedSong, same(player.currentSong));
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('加载期间暂停会取消待播，稍后仍能手动播放', () async {
+      api.url = Completer<PlayUrl>();
+      final restore = player.prepareRestoredSong(autoPlay: true);
+      final play = handler.play();
+      await handler.pause();
+      api.url!.complete(
+        const PlayUrl(url: 'https://example.test/song', hash: 'HASH'),
+      );
+      await Future.wait([restore, play]);
+      expect(handler.automaticPlays, 0);
+      await handler.play();
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('后台从启动卡片切到上一首，恢复前台服务后重新申请焦点', () async {
+      player.setAppForeground(false);
+      session.focusGranted = false;
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(mediaControls, (call) async {
+        methods.add(call.method);
+        session.focusGranted = true;
+        return true;
+      });
+      await handler.skipToPrevious();
+      expect(methods, ['restorePlaybackForeground']);
+      expect(handler.loadedSong, same(localB));
+      expect(handler.automaticPlays, 1);
+    });
+
+    test('加载期间切歌，迟到的恢复请求不覆盖新歌', () async {
+      api.url = Completer<PlayUrl>();
+      final restore = player.prepareRestoredSong();
+      final play = handler.play();
+      await Future<void>.delayed(Duration.zero);
+      await handler.skipToNext();
+      api.url!.complete(
+        const PlayUrl(url: 'https://example.test/old', hash: 'HASH'),
+      );
+      await Future.wait([restore, play]);
+      expect(handler.loadedSong, same(localB));
+      expect(handler.automaticPlays, 1);
+    });
+  });
 
   test(
     'startup restore auto-play cannot bypass a disconnect during loading',

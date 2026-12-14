@@ -266,8 +266,8 @@ class PlayerController extends ChangeNotifier {
     unawaited(settingsRestore);
     unawaited(_superLyric.registerPublisher());
     _audioHandler.attachTransportControls(
-      onNext: next,
-      onPrevious: previous,
+      onNext: () => _skip(forward: true, fromSystemControls: true),
+      onPrevious: () => _skip(forward: false, fromSystemControls: true),
       onPause: _cancelAutomaticResume,
       onPlay: _playFromSystemControls,
     );
@@ -454,6 +454,7 @@ class PlayerController extends ChangeNotifier {
   bool isBuffering = false;
   bool isPreparing = false;
   bool _isChangingSource = false;
+  Future<void>? _restoringSource;
   bool addListeningTimeEnabled = true;
   bool keepScreenOnEnabled = false;
   bool lyricBlurEnabled = false;
@@ -467,6 +468,8 @@ class PlayerController extends ChangeNotifier {
   /// 是否开启音质智能切换（播放失败时自动降级重试）。
   bool smartQualityEnabled = false;
   bool autoPlayOnStartupEnabled = false;
+  bool get canAutoPlayOnStartup =>
+      autoPlayOnStartupEnabled && _playbackIntentSerial == 0 && !isPlaying;
   bool resumeLastPlaylistOnStartupEnabled = false;
   double playbackSpeed = 1.0;
   bool equalizerEnabled = false;
@@ -709,6 +712,22 @@ class PlayerController extends ChangeNotifier {
     bool preservePersonalFmSession = false,
     QueueOrigin? origin,
     bool userInitiated = true,
+  }) => _playSong(
+    song,
+    queue: queue,
+    preservePersonalFmSession: preservePersonalFmSession,
+    origin: origin,
+    userInitiated: userInitiated,
+    fromSystemControls: false,
+  );
+
+  Future<void> _playSong(
+    Song song, {
+    List<Song>? queue,
+    required bool preservePersonalFmSession,
+    QueueOrigin? origin,
+    required bool userInitiated,
+    required bool fromSystemControls,
   }) async {
     if (userInitiated) _handleManualPlay();
     final intentSerial = _playbackIntentSerial;
@@ -860,6 +879,7 @@ class PlayerController extends ChangeNotifier {
         await _startPlayback(
           expectedIntent: intentSerial,
           expectedRequest: requestSerial,
+          fromSystemControls: fromSystemControls,
         );
         if (requestSerial != _playRequestSerial) return;
         unawaited(_applyVolumeNormalization());
@@ -893,6 +913,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   int _beginSourceChange({required int? playbackIntent}) {
+    _restoringSource = null;
     _pendingPlaybackIntent = playbackIntent;
     _completionFallbackTimer?.cancel();
     isPreparing = true;
@@ -903,6 +924,7 @@ class PlayerController extends ChangeNotifier {
 
   void _finishSourceChange(int requestSerial) {
     if (requestSerial != _playRequestSerial) return;
+    _restoringSource = null;
     _pendingPlaybackIntent = null;
     _isChangingSource = false;
     unawaited(_setSwitchMuted(false));
@@ -1525,12 +1547,49 @@ class PlayerController extends ChangeNotifier {
   Future<void> togglePlay() => _togglePlay();
 
   Future<void> _playFromSystemControls() async {
-    if (!audioPlayer.playing) await _togglePlay(fromSystemControls: true);
+    if (audioPlayer.playing || currentSong == null) return;
+    // 普通切歌已有独立的起播请求，不能用启动卡片的旧音源抢占它。
+    if (_isChangingSource && _restoringSource == null) return;
+    await _togglePlay(fromSystemControls: true);
+  }
+
+  Future<bool> _awaitStartupSource(Song song, int intent) async {
+    final restoring = _restoringSource;
+    bool stillCurrent(int request) =>
+        request == _playRequestSerial &&
+        intent == _playbackIntentSerial &&
+        identical(song, currentSong) &&
+        !audioPlayer.playing;
+
+    // 复用进行中的预加载，等恢复进度完成后再播放。失败或未预加载时仅补一次。
+    if (restoring != null) {
+      final request = _playRequestSerial;
+      await restoring;
+      if (!stillCurrent(request)) return false;
+    }
+    if (_audioHandler.needsStartupSource) {
+      final retry = prepareRestoredSong(expectedSong: song);
+      final request = _playRequestSerial;
+      await retry;
+      if (!stillCurrent(request)) return false;
+      if (_audioHandler.needsStartupSource) {
+        throw StateError('暂时无法加载歌曲，请重试');
+      }
+    }
+    return true;
   }
 
   Future<void> _togglePlay({bool fromSystemControls = false}) async {
     final song = currentSong;
-    if (_netEasePlaybackFailed && song != null && !audioPlayer.playing) {
+    final waitForRestore =
+        fromSystemControls &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        song != null &&
+        (_restoringSource != null || _audioHandler.needsStartupSource);
+    if (!waitForRestore &&
+        _netEasePlaybackFailed &&
+        song != null &&
+        !audioPlayer.playing) {
       // 取址失败后重试当前歌曲，避免继续播放引擎里残留的上一首。
       await playSong(song);
       return;
@@ -1550,8 +1609,12 @@ class PlayerController extends ChangeNotifier {
         _completedPlayRequest = null;
       }
       try {
+        if (waitForRestore && !await _awaitStartupSource(song, intentSerial)) {
+          return;
+        }
         await _startPlayback(
           expectedIntent: intentSerial,
+          expectedRequest: fromSystemControls ? _playRequestSerial : null,
           fromSystemControls: fromSystemControls,
         );
       } catch (error) {
@@ -1562,7 +1625,7 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
         if (fromSystemControls &&
             supportsConcurrentAudio &&
-            !_isAppForeground) {
+            (waitForRestore || !_isAppForeground)) {
           await _showBackgroundResumeFailure();
         }
       }
@@ -1681,35 +1744,32 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> next() async {
+  Future<void> next() => _skip(forward: true);
+
+  Future<void> previous() => _skip(forward: false);
+
+  Future<void> _skip({
+    required bool forward,
+    bool fromSystemControls = false,
+  }) async {
     _handleManualPlay();
-    if (_isPersonalFmActive && _isAtQueueEnd) {
+    if (forward && _isPersonalFmActive && _isAtQueueEnd) {
       await _loadNextPersonalFmBatch(isOverplay: false);
       return;
     }
-    final nextSong = _nextSong();
-    if (nextSong == null) return;
-    await playSong(
+    final nextSong = forward ? _nextSong() : _previousSong();
+    if (nextSong == null) {
+      if (!forward) await seek(Duration.zero);
+      return;
+    }
+    // 冷启动切歌也可能需要先恢复播放前台服务，复用通知播放的焦点处理。
+    await _playSong(
       nextSong,
       queue: queue,
       preservePersonalFmSession: _isPersonalFmActive,
       userInitiated: false,
+      fromSystemControls: fromSystemControls,
     );
-  }
-
-  Future<void> previous() async {
-    _handleManualPlay();
-    final prevSong = _previousSong();
-    if (prevSong != null) {
-      await playSong(
-        prevSong,
-        queue: queue,
-        preservePersonalFmSession: _isPersonalFmActive,
-        userInitiated: false,
-      );
-    } else {
-      await seek(Duration.zero);
-    }
   }
 
   void _maybeHandleNativeCompletion() {
@@ -3680,12 +3740,16 @@ class PlayerController extends ChangeNotifier {
   Future<void> prepareRestoredSong({
     bool autoPlay = false,
     Song? expectedSong,
-  }) async {
+  }) {
     final song = expectedSong ?? currentSong;
     if (song == null ||
         (expectedSong != null && !identical(currentSong, expectedSong))) {
-      return;
+      return Future.value();
     }
+    return _restoringSource ??= _prepareRestoredSong(song, autoPlay);
+  }
+
+  Future<void> _prepareRestoredSong(Song song, bool autoPlay) async {
     final intentSerial = _playbackIntentSerial;
     final requestSerial = _beginSourceChange(
       playbackIntent: autoPlay ? intentSerial : null,

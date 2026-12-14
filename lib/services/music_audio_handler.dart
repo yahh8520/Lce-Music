@@ -65,6 +65,12 @@ class MusicAudioHandler extends BaseAudioHandler
   })?
   _lastStartupNotification;
 
+  bool get _hasPlaybackHistory =>
+      _currentSong != null && (_hasRestoredSong || _playbackHasStarted);
+
+  bool get needsStartupSource =>
+      _startupNotificationEnabled && !_startupSourceReady;
+
   bool get _startupSourceReady {
     final loaded = _sourceSong;
     final current = _currentSong;
@@ -91,9 +97,7 @@ class MusicAudioHandler extends BaseAudioHandler
         mediaItem.add(_mediaItemFor(restoredSong));
       }
     }
-    if (_currentSong == null || !(_hasRestoredSong || _playbackHasStarted)) {
-      return;
-    }
+    if (!_hasPlaybackHistory) return;
     if (!_startupNotificationEnabled) {
       _startupNotificationEnabled = true;
       playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
@@ -110,7 +114,8 @@ class MusicAudioHandler extends BaseAudioHandler
     final state = (
       title: song.title,
       artist: song.artist,
-      canPlay: _startupSourceReady,
+      // 原生卡片的 canPlay 决定三个播放键是否出现，不代表音频已经加载。
+      canPlay: _hasPlaybackHistory,
       controls: _notificationControlState(),
     );
     if (state == _lastStartupNotification) return;
@@ -393,18 +398,14 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play({bool userInitiated = true}) async {
-    if (userInitiated &&
-        _isAndroid &&
-        (_currentSong == null ||
-            (_startupNotificationEnabled && !_startupSourceReady))) {
-      return;
-    }
+    if (userInitiated && _isAndroid && _currentSong == null) return;
     // 通知和锁屏的播放命令走与应用内相同的焦点检查及恢复逻辑。
     final onPlay = _onPlay;
     if (userInitiated && onPlay != null) {
       await onPlay();
       return;
     }
+    if (userInitiated && needsStartupSource) return;
     final sessionId = ++_playSessionId;
     Object? lastError;
 
@@ -574,15 +575,13 @@ class MusicAudioHandler extends BaseAudioHandler
   PlaybackState _playbackStateForEvent(PlaybackEvent event) {
     final state = _notificationControlState();
     _lastControlState = state;
-    final canControlPlayback =
-        !_startupNotificationEnabled || _startupSourceReady;
     final controls = _notificationControls(
       state,
-      canControlPlayback: canControlPlayback,
+      canControlPlayback: !_startupNotificationEnabled || _hasPlaybackHistory,
     );
     return PlaybackState(
       controls: controls,
-      systemActions: canControlPlayback
+      systemActions: !needsStartupSource
           ? const {
               MediaAction.seek,
               MediaAction.seekBackward,
@@ -595,11 +594,12 @@ class MusicAudioHandler extends BaseAudioHandler
           if (controls[i].customAction == null) i,
       ],
       processingState: switch (audioPlayer.processingState) {
-        // Android 需要暂停态来显示尚未播放过的媒体会话，实际音频引擎仍然空闲。
-        ProcessingState.idle =>
-          _startupNotificationEnabled
-              ? AudioProcessingState.ready
-              : AudioProcessingState.idle,
+        // 启动预加载期间保持系统会话为暂停态，避免系统用加载指示器替换播放键。
+        ProcessingState.idle ||
+        ProcessingState.loading ||
+        ProcessingState.buffering when _startupNotificationEnabled =>
+          AudioProcessingState.ready,
+        ProcessingState.idle => AudioProcessingState.idle,
         ProcessingState.loading => AudioProcessingState.loading,
         ProcessingState.buffering => AudioProcessingState.buffering,
         ProcessingState.ready => AudioProcessingState.ready,

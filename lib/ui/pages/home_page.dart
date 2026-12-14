@@ -161,12 +161,8 @@ class _HomePageState extends State<HomePage> {
       Future<void>.delayed(const Duration(seconds: 2)),
     ]);
     if (!mounted || _hasAutoPlayed) return;
-    // 已有歌曲正在播放（例如通知栏/后台恢复），不抢占。
-    if (widget.player.isPlaying) {
-      _hasAutoPlayed = true;
-      return;
-    }
-    if (!widget.player.autoPlayOnStartupEnabled) return;
+    // 通知栏已经点播但音源尚未就绪时，也要让用户的操作优先。
+    if (!widget.player.canAutoPlayOnStartup) return;
     final songs = data.daily.songs;
     if (songs.isEmpty) {
       // 推荐歌单不可用（无网/无缓存）时的降级：预加载上次播放的歌曲。
@@ -192,8 +188,7 @@ class _HomePageState extends State<HomePage> {
       Future<void>.delayed(delay, () {
         if (!mounted) return;
         // 二次校验：等待期间用户可能已手动开始播放或关闭开关。
-        if (!widget.player.autoPlayOnStartupEnabled) return;
-        if (widget.player.isPlaying) return;
+        if (!widget.player.canAutoPlayOnStartup) return;
         widget.player.playSong(
           songs.first,
           queue: List<Song>.of(songs),

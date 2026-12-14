@@ -122,11 +122,12 @@ void main() {
     expect(handler.playbackState.value.playing, isFalse);
   });
 
-  test('恢复上次歌曲时更新卡片，音源就绪才接受播放指令', () async {
+  test('恢复歌曲后立即接收播放和切歌指令，音源就绪才允许拖动进度', () async {
     var playRequests = 0;
+    final skips = <String>[];
     handler.attachTransportControls(
-      onNext: () async {},
-      onPrevious: () async {},
+      onNext: () async => skips.add('next'),
+      onPrevious: () async => skips.add('previous'),
       onPlay: () async => playRequests++,
     );
     await handler.showStartupNotification(restoredSong: song);
@@ -135,11 +136,16 @@ void main() {
     expect(calls.single.arguments, {
       'title': '歌名',
       'artist': '歌手',
-      'canPlay': false,
+      'canPlay': true,
       'customActions': [],
     });
+    expect(handler.needsStartupSource, isTrue);
+    expect(handler.playbackState.value.systemActions, isEmpty);
+    await handler.skipToPrevious();
+    await handler.skipToNext();
+    expect(skips, ['previous', 'next']);
     await handler.play();
-    expect(playRequests, 0);
+    expect(playRequests, 1);
 
     await handler.loadSong(
       song: song,
@@ -154,9 +160,14 @@ void main() {
       'customActions': [],
     });
     expect(handler.playbackState.value.controls, contains(MediaControl.play));
+    expect(handler.needsStartupSource, isFalse);
+    expect(
+      handler.playbackState.value.systemActions,
+      contains(MediaAction.seek),
+    );
     expect(handler.playbackState.value.playing, isFalse);
     await handler.play();
-    expect(playRequests, 1);
+    expect(playRequests, 2);
 
     player.emit(state: ProcessingState.ready, playing: true);
     player.emit(state: ProcessingState.ready);
@@ -198,12 +209,26 @@ void main() {
         'icon': 'drawable/ic_media_desktop_lyrics_off',
       },
     ]);
-    expect((calls.single.arguments as Map)['canPlay'], isFalse);
-    expect(
-      handler.playbackState.value.controls.map((control) => control.action),
-      [MediaAction.custom, MediaAction.custom],
-    );
-    expect(handler.playbackState.value.androidCompactActionIndices, isEmpty);
+    for (final state in [
+      ProcessingState.idle,
+      ProcessingState.loading,
+      ProcessingState.buffering,
+      ProcessingState.idle,
+    ]) {
+      player.emit(state: state);
+      expect((calls.single.arguments as Map)['canPlay'], isTrue);
+      final playback = handler.playbackState.value;
+      expect(playback.processingState, AudioProcessingState.ready);
+      expect(playback.playing, isFalse);
+      expect(playback.controls.map((control) => control.label), [
+        '添加到我喜欢',
+        MediaControl.skipToPrevious.label,
+        MediaControl.play.label,
+        MediaControl.skipToNext.label,
+        '开启桌面歌词',
+      ]);
+      expect(playback.androidCompactActionIndices, [1, 2, 3]);
+    }
 
     await handler.customAction('toggleFavorite', {'mediaId': 'old-song'});
     expect(liked, isFalse);
@@ -268,7 +293,7 @@ void main() {
     expect(calls.last.arguments, {
       'title': '歌名',
       'artist': '歌手',
-      'canPlay': false,
+      'canPlay': true,
       'customActions': [],
     });
   });
