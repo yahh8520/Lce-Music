@@ -1,0 +1,33 @@
+lib/ui/pages/home_page.dart
+  ae1b112cb0c21430 83-84,104,345,509-511,513,517,520-523,525,530,619-621
+test/audio_interruption_test.dart
+  ae1b112cb0c21430 206-207,211,216,238,265,293,856-859,861,868,875,887-893,903-989
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.9.6",
+  "base_commit_sha": "bbfd3b1226a8e6b5b8f77d75c785eb5a9588112c",
+  "prompts": {
+    "ae1b112cb0c21430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24e20-4ea9-7e80-93f0-0a3c91f71eab",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yhh <354391000+yahh8520@users.noreply.github.com>",
+      "messages": [],
+      "total_additions": 131,
+      "total_deletions": 71,
+      "accepted_lines": 128,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.cvte.com/cas/96c9af3aae7b6ea478d03888cfbcb1646646a1e8a299230c2ccd8804585bf86c",
+      "token_usage": {
+        "input_tokens": 5222159,
+        "output_tokens": 559299,
+        "cache_read_tokens": 329528416,
+        "cache_creation_tokens": null,
+        "total_cost": null
+      }
+    }
+  }
+}
