@@ -14,6 +14,7 @@ import android.support.v4.media.session.PlaybackStateCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -79,15 +80,16 @@ public final class StartupMediaNotification {
             notification.setContentIntent(PendingIntent.getActivity(service, OPEN_APP_REQUEST_CODE,
                     openApp, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
+        List<NotificationCompat.Action> actions = new ArrayList<>();
         if (canPlay) {
-            notification.addAction(service.createAction("drawable/audio_service_skip_previous",
+            actions.add(service.createAction("drawable/audio_service_skip_previous",
                     "上一首", PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS));
-            notification.addAction(service.createAction("drawable/audio_service_play_arrow",
+            actions.add(service.createAction("drawable/audio_service_play_arrow",
                     "播放", PlaybackStateCompat.ACTION_PLAY));
-            notification.addAction(service.createAction("drawable/audio_service_skip_next",
+            actions.add(service.createAction("drawable/audio_service_skip_next",
                     "下一首", PlaybackStateCompat.ACTION_SKIP_TO_NEXT));
-            style.setShowActionsInCompactView(0, 1, 2);
         }
+        int firstTransport = 0;
         for (Map<String, String> action : customActions) {
             String name = action.get("name");
             String label = action.get("label");
@@ -107,7 +109,20 @@ public final class StartupMediaNotification {
                 extras.putString("mediaId", mediaId);
                 customAction.setExtras(extras);
             }
-            notification.addAction(service.createNotificationCustomAction(customAction.build()));
+            NotificationCompat.Action button = service.createNotificationCustomAction(customAction.build());
+            // 与播放中的卡片一致，只有实际插入的收藏按钮才占用左侧位置。
+            if ("toggleFavorite".equals(name)) {
+                actions.add(0, button);
+                firstTransport++;
+            } else {
+                actions.add(button);
+            }
+        }
+        for (NotificationCompat.Action action : actions) {
+            notification.addAction(action);
+        }
+        if (canPlay) {
+            style.setShowActionsInCompactView(firstTransport, firstTransport + 1, firstTransport + 2);
         }
         if (!hasStartupNotification) {
             new MediaControllerCompat(service, token).getTransportControls().prepare();
