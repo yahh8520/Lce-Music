@@ -203,6 +203,7 @@ void main() {
       handler.playbackState.value.controls.map((control) => control.action),
       [MediaAction.custom, MediaAction.custom],
     );
+    expect(handler.playbackState.value.androidCompactActionIndices, isEmpty);
 
     await handler.customAction('toggleFavorite', {'mediaId': 'old-song'});
     expect(liked, isFalse);
@@ -234,16 +235,18 @@ void main() {
     );
     expect((calls.last.arguments as Map)['canPlay'], isTrue);
     expect((calls.last.arguments as Map)['customActions'], updatedActions);
-    expect(
-      handler.playbackState.value.controls.map((control) => control.action),
-      [
-        MediaAction.custom,
-        MediaAction.skipToPrevious,
-        MediaAction.play,
-        MediaAction.skipToNext,
-        MediaAction.custom,
-      ],
-    );
+    for (final playing in [false, true, false]) {
+      player.emit(state: ProcessingState.ready, playing: playing);
+      final state = handler.playbackState.value;
+      expect(state.controls.map((control) => control.label), [
+        '从我喜欢移除',
+        MediaControl.skipToPrevious.label,
+        playing ? MediaControl.pause.label : MediaControl.play.label,
+        MediaControl.skipToNext.label,
+        '关闭桌面歌词',
+      ]);
+      expect(state.androidCompactActionIndices, [1, 2, 3]);
+    }
   });
 
   test('关闭启动卡片后停止发布，重新打开应用时可再次显示', () async {

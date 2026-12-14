@@ -576,11 +576,12 @@ class MusicAudioHandler extends BaseAudioHandler
     _lastControlState = state;
     final canControlPlayback =
         !_startupNotificationEnabled || _startupSourceReady;
+    final controls = _notificationControls(
+      state,
+      canControlPlayback: canControlPlayback,
+    );
     return PlaybackState(
-      controls: _notificationControls(
-        state,
-        canControlPlayback: canControlPlayback,
-      ),
+      controls: controls,
       systemActions: canControlPlayback
           ? const {
               MediaAction.seek,
@@ -588,10 +589,11 @@ class MusicAudioHandler extends BaseAudioHandler
               MediaAction.seekForward,
             }
           : const {},
-      // Android 12 及以下按原生通知按钮编号，收藏和歌词属于媒体会话自定义操作。
-      androidCompactActionIndices: canControlPlayback
-          ? const [0, 1, 2]
-          : const [],
+      // 原生通知也包含自定义动作，折叠时只取上一首、播放/暂停、下一首。
+      androidCompactActionIndices: [
+        for (var i = 0; i < controls.length; i++)
+          if (controls[i].customAction == null) i,
+      ],
       processingState: switch (audioPlayer.processingState) {
         // Android 需要暂停态来显示尚未播放过的媒体会话，实际音频引擎仍然空闲。
         ProcessingState.idle =>

@@ -146,6 +146,9 @@ void main() {
         await tester.pumpAndSettle();
         final pages = tester.widget<PageView>(find.byType(PageView));
         expect(pages.controller?.page, 1.0);
+        expect(find.byTooltip('缩小歌词'), findsNothing);
+        await tester.tap(find.byTooltip('调整歌词字号'));
+        await tester.pumpAndSettle();
       }
 
       for (var step = 0; step < 5; step++) {
@@ -168,10 +171,7 @@ void main() {
         expect(
           tester
               .widget<IconButton>(
-                find.descendant(
-                  of: decrease,
-                  matching: find.byType(IconButton),
-                ),
+                find.ancestor(of: decrease, matching: find.byType(IconButton)),
               )
               .onPressed,
           isNull,
@@ -219,10 +219,15 @@ void main() {
     await tester.fling(pageView, const Offset(-310, 0), 900);
     await tester.pumpAndSettle();
     expect(controller.page, 1);
-    final orderedButtons = ['查看评论', '上一首', '播放', '下一首']
-        .map((label) => tester.getCenter(lyricButton(label)))
-        .toList();
+    final orderedButtons = [
+      '调整歌词字号',
+      '上一首',
+      '播放',
+      '下一首',
+      '查看评论',
+    ].map((label) => tester.getCenter(lyricButton(label))).toList();
     expect(orderedButtons.map((point) => point.dy).toSet(), hasLength(1));
+    expect(orderedButtons[2].dx, tester.getCenter(lyrics).dx);
     expect(
       orderedButtons.map((point) => point.dx),
       orderedEquals(orderedButtons.map((point) => point.dx).toList()..sort()),
@@ -253,7 +258,98 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('窄屏歌词页的播放按钮成组换行，歌词模式仍可点击', (tester) async {
+  for (final width in [430.0, 340.0, 192.0]) {
+    testWidgets('歌词页 ${width}dp 字号浮层左右对称，开合不移动底栏', (tester) async {
+      player.currentSong = _song;
+      player.lyrics = const [LyricLine(time: Duration.zero, text: '第一句歌词')];
+      await pumpPage(
+        tester,
+        PlayerPage(player: player, auth: auth),
+        viewport: Size(width, width < 300 ? 320 : 900),
+      );
+      await tester.tap(find.byTooltip('歌词'));
+      await tester.pumpAndSettle();
+
+      final lyrics = find.byKey(const PageStorageKey('lyric-player-page'));
+      Finder button(String label) =>
+          find.descendant(of: lyrics, matching: find.byTooltip(label));
+      final toggle = button('调整歌词字号');
+      final anchor = tester.getCenter(toggle);
+      final play = tester.getCenter(button('播放'));
+      final comments = tester.getCenter(button('查看评论'));
+      expect(play.dx, closeTo(width / 2, .01));
+      expect(anchor.dx + comments.dx, closeTo(width, .01));
+      expect(anchor.dy, play.dy);
+      expect(comments.dy, play.dy);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final minus = tester.getRect(button('缩小歌词'));
+      final plus = tester.getRect(button('放大歌词'));
+      expect(minus.size, plus.size);
+      expect(minus.center.dy, plus.center.dy);
+      expect((minus.center.dx + plus.center.dx) / 2, closeTo(anchor.dx, .01));
+      expect(minus.left, greaterThanOrEqualTo(0));
+      expect(minus.bottom, lessThan(tester.getTopLeft(toggle).dy));
+      expect(tester.getCenter(toggle), anchor);
+      expect(tester.getCenter(button('播放')), play);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(button('放大歌词'), findsNothing);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(lyrics));
+      await tester.pumpAndSettle();
+      expect(button('缩小歌词'), findsNothing);
+      expect(toggle.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('本地歌曲隐藏评论后底栏仍居中，字号达到上限后可继续切换播放', (tester) async {
+    player.currentSong = const Song(
+      id: 'local',
+      title: '本地歌曲',
+      artist: '歌手',
+      hash: '',
+      source: SongSource.local,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('settings.lyric_scale', 1.5);
+    await pumpPage(tester, PlayerPage(player: player, auth: auth));
+    await tester.tap(find.byTooltip('歌词'));
+    await tester.pumpAndSettle();
+
+    final lyrics = find.byKey(const PageStorageKey('lyric-player-page'));
+    Finder button(String label) =>
+        find.descendant(of: lyrics, matching: find.byTooltip(label));
+    expect(button('查看评论'), findsNothing);
+    final first = tester.getCenter(button('调整歌词字号'));
+    final last = tester.getCenter(button('下一首'));
+    expect((first.dx + last.dx) / 2, tester.getCenter(lyrics).dx);
+    await tester.tap(button('调整歌词字号'));
+    await tester.pumpAndSettle();
+    await tester.tap(button('放大歌词'));
+    await tester.pumpAndSettle();
+    expect(prefs.getDouble('settings.lyric_scale'), 1.6);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.text_increase_rounded),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(button('播放'));
+    await tester.pumpAndSettle();
+    expect(button('放大歌词'), findsNothing);
+    expect(button('暂停'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('窄屏歌词页五键同排，歌词模式移到右上角仍可点击', (tester) async {
     player.currentSong = _song;
     player.lyrics = const [
       LyricLine(time: Duration.zero, text: '歌词', translation: '翻译'),
@@ -271,10 +367,12 @@ void main() {
         find.descendant(of: lyrics, matching: find.byTooltip(label));
     final comments = tester.getCenter(button('查看评论'));
     final previous = tester.getCenter(button('上一首'));
-    expect(previous.dy, greaterThan(comments.dy));
+    expect(previous.dy, comments.dy);
     expect(tester.getCenter(button('播放')).dy, previous.dy);
     expect(tester.getCenter(button('下一首')).dy, previous.dy);
     final displayMode = button('切换歌词模式（当前：歌词 + 翻译）');
+    expect(tester.getCenter(displayMode).dy, lessThan(previous.dy));
+    expect(tester.getCenter(displayMode).dx, greaterThan(120));
     expect(displayMode.hitTestable(), findsOneWidget);
     await tester.tap(displayMode);
     await tester.pumpAndSettle();
