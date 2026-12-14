@@ -235,6 +235,12 @@ class _HomePlayer extends ChangeNotifier implements PlayerController {
   int playCount = 0;
 
   @override
+  bool Function() beginStationRequest() {
+    final previous = playCount;
+    return () => previous == playCount;
+  }
+
+  @override
   Future<void> get settingsRestored async {}
   @override
   final bool autoPlayOnStartupEnabled;
@@ -1028,6 +1034,19 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  test('电台请求仅最新一次有效，后续点歌和通知暂停会取消待播请求', () async {
+    final first = player.beginStationRequest();
+    final second = player.beginStationRequest();
+    expect(first(), isFalse);
+    expect(second(), isTrue);
+    await player.playSong(localC, queue: [localC]);
+    expect(second(), isFalse);
+    final third = player.beginStationRequest();
+    expect(third(), isTrue);
+    await handler.pause();
+    expect(third(), isFalse);
+  });
+
   group('首页短视频热歌', () {
     final card = find.text('短视频热歌');
     late List<Completer<List<Song>>> requests;
@@ -1091,6 +1110,24 @@ void main() {
       expect(homePlayer.requestedSong, same(localC));
       expect(homePlayer.requestedQueue, [localC, localA]);
       expect(homePlayer.playCount, 2);
+    });
+
+    testWidgets('等待短视频热歌时手动点歌，迟到的电台结果不抢播', (tester) async {
+      final homePlayer = await showPreview(tester);
+      await tester.tap(card);
+      await tester.pump();
+      await homePlayer.playSong(localC, queue: [localC]);
+      requests.last.complete([localB, localA]);
+      await tester.pumpAndSettle();
+      expect(homePlayer.playCount, 1);
+      expect(homePlayer.requestedSong, same(localC));
+      expect(homePlayer.requestedQueue, [localC]);
+
+      await tester.tap(card);
+      requests.last.complete([localA, localB]);
+      await tester.pumpAndSettle();
+      expect(homePlayer.requestedSong, same(localA));
+      expect(homePlayer.requestedQueue, [localA, localB]);
     });
 
     testWidgets('空列表和请求失败保留预览及播放队列，允许再次点击', (tester) async {

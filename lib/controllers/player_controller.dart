@@ -512,6 +512,7 @@ class PlayerController extends ChangeNotifier {
   bool _resumeBlockedByDisconnect = false;
   int _autoResumeSerial = 0;
   int _playbackIntentSerial = 0;
+  int _stationRequestSerial = 0;
   int? _pendingPlaybackIntent;
   bool _isSwitchMuted = false;
   bool _isDucking = false;
@@ -1511,6 +1512,14 @@ class PlayerController extends ChangeNotifier {
       _syncDesktopLyrics();
       _announceBluetoothLyrics();
     }
+  }
+
+  bool Function() beginStationRequest() {
+    // 取歌期间不打断当前播放。新电台请求、手动切歌或暂停都会使旧结果失效。
+    final request = ++_stationRequestSerial;
+    final intent = _playbackIntentSerial;
+    return () =>
+        request == _stationRequestSerial && intent == _playbackIntentSerial;
   }
 
   Future<void> togglePlay() => _togglePlay();

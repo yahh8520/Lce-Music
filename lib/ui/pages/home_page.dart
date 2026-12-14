@@ -508,11 +508,12 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadShortVideoFm({bool play = false}) async {
     if (!mounted || _isLoadingShortVideoFm) return;
+    final isCurrent = play ? widget.player.beginStationRequest() : null;
     setState(() => _isLoadingShortVideoFm = true);
     try {
       // 预览只保留首歌。点击时和电台页一样重新取歌，用同一批结果更新卡片和队列。
       final songs = await widget.api.fmSongs(_shortVideoFmStation);
-      if (!mounted) return;
+      if (!mounted || isCurrent?.call() == false) return;
       if (songs.isEmpty) {
         if (play) Toast.info('短视频热门歌电台暂时没有可播放歌曲');
         return;
@@ -522,7 +523,7 @@ class _HomePageState extends State<HomePage> {
         await widget.player.playSong(songs.first, queue: songs);
       }
     } catch (error) {
-      if (mounted && play) {
+      if (mounted && isCurrent?.call() == true) {
         Toast.error('短视频热门歌加载失败：$error');
       }
     } finally {
@@ -1987,11 +1988,12 @@ class _RadioSectionState extends State<_RadioSection> {
       return;
     }
 
+    final isCurrent = widget.player.beginStationRequest();
     setState(() => _loadingStationId = station.id);
     try {
       final songs = await widget.api.fmSongs(station);
       final queue = songs.isEmpty ? station.previewSongs : songs;
-      if (!mounted) {
+      if (!mounted || !isCurrent()) {
         return;
       }
       if (queue.isEmpty) {
@@ -2000,7 +2002,7 @@ class _RadioSectionState extends State<_RadioSection> {
       }
       widget.player.playSong(queue.first, queue: queue);
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || !isCurrent()) {
         return;
       }
       Toast.error('电台加载失败：$error');
