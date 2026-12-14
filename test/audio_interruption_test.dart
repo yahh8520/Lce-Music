@@ -205,7 +205,24 @@ class _Handler extends Fake implements MusicAudioHandler {
   }
 }
 
-class _Downloads extends Fake implements DownloadController {}
+class _Downloads extends Fake implements DownloadController {
+  final cached = <(AudioQuality, String)>[];
+
+  @override
+  Future<String?> localPathFor(Song song, AudioQuality quality) async => null;
+
+  @override
+  Future<void> cancelActivePlayCache() async {}
+
+  @override
+  Future<void> cacheForPlayback(
+    Song song,
+    AudioQuality quality,
+    String url,
+  ) async {
+    cached.add((quality, url));
+  }
+}
 
 class _LocalMusic extends Fake implements LocalMusicController {}
 
@@ -268,6 +285,7 @@ class _Api extends Fake implements MusicApi {
 
   Completer<List<Song>>? recommendations;
   Completer<PlayUrl>? url;
+  Future<PlayUrl> Function(AudioQuality)? onSongUrl;
   Completer<DailyRecommend>? daily;
   Future<List<Song>> Function(FmStation)? onFmSongs;
 
@@ -318,7 +336,7 @@ class _Api extends Fake implements MusicApi {
     Song song, {
     AudioQuality quality = AudioQuality.standard,
     bool hashOnly = false,
-  }) => url!.future;
+  }) => onSongUrl?.call(quality) ?? url!.future;
 
   @override
   Future<SongClimax?> songClimax(String hash) async => null;
@@ -761,6 +779,82 @@ void main() {
     await player.next();
     await player.next();
     expect(player.currentSong, same(localC));
+  });
+
+  testWidgets('智能音质降级按成功档位缓存，不修改用户偏好', (tester) async {
+    final downloads = _Downloads();
+    final audio = _Handler();
+    final controller = PlayerController(
+      api,
+      audio,
+      audioSessionProvider: () async => session,
+    );
+    try {
+      await controller.settingsRestored;
+      controller.downloadController = downloads;
+      controller.audioQuality = AudioQuality.lossless;
+      controller.smartQualityEnabled = true;
+      final qualities = <AudioQuality>[];
+      api.onSongUrl = (quality) async {
+        qualities.add(quality);
+        return PlayUrl(
+          url: quality == AudioQuality.lossless
+              ? ''
+              : 'https://example.test/high',
+          hash: 'HASH',
+        );
+      };
+      await controller.playSong(player.currentSong!);
+      await tester.pump(const Duration(seconds: 16));
+      expect(qualities, [AudioQuality.lossless, AudioQuality.high]);
+      expect(downloads.cached, [
+        (AudioQuality.high, 'https://example.test/high'),
+      ]);
+      expect(controller.audioQuality, AudioQuality.lossless);
+    } finally {
+      controller.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('智能音质逐级降级，每个档位最多请求一次', () async {
+    await player.settingsRestored;
+    player.audioQuality = AudioQuality.lossless;
+    player.smartQualityEnabled = true;
+    final qualities = <AudioQuality>[];
+    api.onSongUrl = (quality) async {
+      qualities.add(quality);
+      if (quality == AudioQuality.lossless) throw StateError('无损暂不可用');
+      return PlayUrl(
+        url: quality == AudioQuality.high
+            ? ''
+            : 'https://example.test/standard',
+        hash: 'HASH',
+      );
+    };
+    await player.playSong(player.currentSong!);
+    expect(qualities, [
+      AudioQuality.lossless,
+      AudioQuality.high,
+      AudioQuality.standard,
+    ]);
+    expect(handler.loadedUrl, 'https://example.test/standard');
+  });
+
+  test('关闭智能音质或手动切换时不自动降低档位', () async {
+    await player.settingsRestored;
+    player.audioQuality = AudioQuality.lossless;
+    final qualities = <AudioQuality>[];
+    api.onSongUrl = (quality) async {
+      qualities.add(quality);
+      return const PlayUrl(url: '', hash: 'HASH');
+    };
+    await player.playSong(player.currentSong!);
+    expect(qualities, [AudioQuality.lossless]);
+    player.smartQualityEnabled = true;
+    await player.setAudioQuality(AudioQuality.high, reloadCurrent: true);
+    expect(qualities, [AudioQuality.lossless, AudioQuality.high]);
+    expect(handler.loadedUrl, isNull);
   });
 
   test('网易云播放和切换音质共用网关并刷新试听时长', () async {

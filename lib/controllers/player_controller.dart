@@ -787,7 +787,7 @@ class PlayerController extends ChangeNotifier {
 
     try {
       String url;
-      String? networkUrl;
+      ({String url, AudioQuality quality})? network;
       Duration? trialDuration;
       debugPrint(
         '[Lce Music][playback] request=$requestSerial local-lookup begin',
@@ -806,7 +806,7 @@ class PlayerController extends ChangeNotifier {
         debugPrint(
           '[Lce Music][playback] request=$requestSerial url-resolve begin',
         );
-        final playUrl = await _resolvePlayUrl(song);
+        final (playUrl, quality) = await _resolvePlayUrl(song);
         if (requestSerial != _playRequestSerial) return;
         debugPrint(
           '[Lce Music][playback] request=$requestSerial url-resolve complete '
@@ -822,7 +822,7 @@ class PlayerController extends ChangeNotifier {
           );
         }
         url = playUrl.url;
-        networkUrl = playUrl.url;
+        network = (url: playUrl.url, quality: quality);
         trialDuration = playUrl.trialDuration;
       }
       if (requestSerial != _playRequestSerial) return;
@@ -847,7 +847,7 @@ class PlayerController extends ChangeNotifier {
         _netEaseTrialDuration = trialDuration;
         debugPrint(
           '[Lce Music][playback] request=$requestSerial source-loaded '
-          'local=${networkUrl == null}',
+          'local=${network == null}',
         );
 
         // 由当前请求解除静音，包括接管旧切歌请求时留下的静音。
@@ -875,8 +875,8 @@ class PlayerController extends ChangeNotifier {
         unawaited(_statsService.recordPlay(song));
         // 稳定播放 15 秒后再后台缓存（避免快速切歌重复消耗大量流量）
         // 试听文件不能作为整曲缓存，避免之后切回时误播片段。
-        if (networkUrl != null && trialDuration == null) {
-          _schedulePlayCache(song, audioQuality, networkUrl);
+        if (network != null && trialDuration == null) {
+          _schedulePlayCache(song, network.quality, network.url);
         }
       });
     } catch (error) {
@@ -1050,69 +1050,41 @@ class PlayerController extends ChangeNotifier {
   /// - 网易云歌曲走 [MusicApi.netEaseSongUrl]
   /// - 其它歌曲走 [MusicApi.songUrl]，开启智能音质时在网络请求失败
   ///   或返回空地址时自动降级重试（lossless -> high -> standard）。
-  Future<PlayUrl> _resolvePlayUrl(
+  Future<(PlayUrl, AudioQuality)> _resolvePlayUrl(
     Song song, {
     AudioQuality? requestedQuality,
   }) async {
+    var quality = requestedQuality ?? audioQuality;
     if (song.source == SongSource.local) {
-      return PlayUrl(url: song.id, hash: song.hash);
+      return (PlayUrl(url: song.id, hash: song.hash), quality);
     }
     if (song.isCloudDrive) {
-      return _api.cloudSongUrl(song);
+      return (await _api.cloudSongUrl(song), quality);
     }
     if (song.source == SongSource.netease) {
-      return _api.netEaseSongUrl(
-        song,
-        quality: requestedQuality ?? audioQuality,
-      );
-    }
-    if (requestedQuality != null) {
-      return _api.songUrl(
-        song,
-        quality: requestedQuality,
-        hashOnly: _isPersonalFmActive,
-      );
+      return (await _api.netEaseSongUrl(song, quality: quality), quality);
     }
 
-    try {
-      final playUrl = await _api.songUrl(
-        song,
-        quality: audioQuality,
-        hashOnly: _isPersonalFmActive,
-      );
-      if (playUrl.url.isNotEmpty || !smartQualityEnabled) {
-        return playUrl;
-      }
-      // 返回空地址：按智能音质策略降级重试
-      final fallback = _nextLowerQuality(audioQuality);
-      if (fallback == null) return playUrl;
-      return await _api.songUrl(
-        song,
-        quality: fallback,
-        hashOnly: _isPersonalFmActive,
-      );
-    } catch (error) {
-      if (!smartQualityEnabled) rethrow;
-      // 网络请求失败：尝试降级重试
-      final fallback = _nextLowerQuality(audioQuality);
-      if (fallback == null) rethrow;
+    // 手动切换音质只请求指定档位。自动降级时将成功档位和地址一起交给缓存。
+    final canFallback = requestedQuality == null && smartQualityEnabled;
+    final requestSerial = _playRequestSerial;
+    while (true) {
+      final fallback = canFallback ? _nextLowerQuality(quality) : null;
       try {
-        final retryUrl = await _api.songUrl(
+        final playUrl = await _api.songUrl(
           song,
-          quality: fallback,
+          quality: quality,
           hashOnly: _isPersonalFmActive,
         );
-        if (retryUrl.url.isNotEmpty) {
-          debugPrint(
-            '[Lce Music][smart-quality] ${audioQuality.badge} 失败，'
-            '已降级为 ${fallback.badge}',
-          );
-          return retryUrl;
+        if (playUrl.url.isNotEmpty ||
+            fallback == null ||
+            requestSerial != _playRequestSerial) {
+          return (playUrl, quality);
         }
       } catch (_) {
-        // 降级也失败，抛出原始错误
+        if (fallback == null || requestSerial != _playRequestSerial) rethrow;
       }
-      rethrow;
+      quality = fallback;
     }
   }
 
@@ -1896,7 +1868,10 @@ class PlayerController extends ChangeNotifier {
       } else if (song.source == SongSource.local) {
         url = song.id;
       } else {
-        final playUrl = await _resolvePlayUrl(song, requestedQuality: quality);
+        final (playUrl, _) = await _resolvePlayUrl(
+          song,
+          requestedQuality: quality,
+        );
         if (requestSerial != _playRequestSerial) return;
         if (playUrl.url.isEmpty) {
           throw Exception('当前音质暂时没有可播放地址');
@@ -3729,7 +3704,7 @@ class PlayerController extends ChangeNotifier {
       } else if (song.source == SongSource.local) {
         url = song.id;
       } else {
-        final playUrl = await _resolvePlayUrl(song);
+        final (playUrl, _) = await _resolvePlayUrl(song);
         if (requestSerial != _playRequestSerial) return;
         if (playUrl.url.isEmpty) {
           if (song.source != SongSource.netease) return;
