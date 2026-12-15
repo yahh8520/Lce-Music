@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../controllers/auth_controller.dart';
 import '../../controllers/player_controller.dart';
@@ -278,7 +279,7 @@ class _PlayerQueueViewState extends State<PlayerQueueView> {
                 const SizedBox(width: 6),
                 const Expanded(
                   child: Text(
-                    '长按拖动排序',
+                    '长按歌曲可拖动排序',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -477,16 +478,9 @@ class _PlayerQueueViewState extends State<PlayerQueueView> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_editing)
-                    ReorderableDelayedDragStartListener(
-                      index: index,
-                      child: const Padding(
-                        padding: EdgeInsets.only(
-                          right: 10,
-                          top: 12,
-                          bottom: 12,
-                        ),
-                        child: Icon(Icons.drag_handle_rounded, size: 20),
-                      ),
+                    const Padding(
+                      padding: EdgeInsets.only(right: 10, top: 12, bottom: 12),
+                      child: Icon(Icons.drag_handle_rounded, size: 20),
                     ),
                   if (!narrow)
                     SongArtwork(song: song, size: 44, borderRadius: 9),
@@ -545,13 +539,7 @@ class _PlayerQueueViewState extends State<PlayerQueueView> {
         ),
         subtitle: _highlight(song.artist),
         trailing: _editing
-            ? active
-                  ? null
-                  : IconButton(
-                      tooltip: '从队列移除',
-                      onPressed: () => _remove(index, song),
-                      icon: const Icon(Icons.close_rounded, size: 19),
-                    )
+            ? null
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -589,10 +577,36 @@ class _PlayerQueueViewState extends State<PlayerQueueView> {
               },
       ),
     );
+    if (_editing) {
+      // 透明底让行内留白也能接收长按，移除按钮独立于拖动区域。
+      return Padding(
+        key: ValueKey((index, song)),
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        child: Row(
+          children: [
+            Expanded(
+              child: ReorderableDelayedDragStartListener(
+                index: index,
+                child: ColoredBox(color: Colors.transparent, child: tile),
+              ),
+            ),
+            if (!active)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: IconButton(
+                  tooltip: '从队列移除',
+                  onPressed: () => _remove(index, song),
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return Padding(
       key: ValueKey((index, song)),
       padding: const EdgeInsets.symmetric(horizontal: 9),
-      child: _editing || active
+      child: active
           ? tile
           : RawGestureDetector(
               gestures: {
@@ -664,6 +678,13 @@ class _PlayerQueueViewState extends State<PlayerQueueView> {
         scrollController: _scrollController,
         itemCount: count,
         itemBuilder: (_, index) => _tile(index, current, queue, narrow),
+        onReorderStart: (_) => unawaited(HapticFeedback.selectionClick()),
+        proxyDecorator: (child, index, animation) => Material(
+          elevation: 8,
+          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(14),
+          child: child,
+        ),
         onReorderItem: (from, to) {
           if (identical(queue, player.queue)) {
             unawaited(player.moveQueueSong(from, to));

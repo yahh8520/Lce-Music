@@ -158,14 +158,11 @@ class _AppShellState extends State<AppShell>
   }
 
   Widget _buildPlayerOverlay() {
-    // 手表等极小屏上左缘手势条按比例收窄，否则 60dp 会吞掉近 1/3 屏宽的
-    // 触摸事件，导致播放页中部竖滑失效（内容看着"滑不动"）。
+    // 小屏收窄左缘手势区，避免与播放页翻页手势过多重叠。
     final isWatch = AdaptiveLayout.isWatch(context);
-    // 左缘手势条起点：TopBar（SafeArea + 8 padding + 48 按钮）之下，
-    // 避免 opaque 条遮挡播放页左上角返回按钮。
+    // 避开顶部返回按钮和底部播放控件。
     final topBarBottom =
         MediaQuery.paddingOf(context).top + (isWatch ? 40 : 64);
-    // 底部留出控制按钮与歌词缩放按钮区域，避免 opaque 条遮挡点击。
     final bottomControlsHeight =
         MediaQuery.paddingOf(context).bottom + (isWatch ? 48 : 96);
     return Stack(
@@ -195,15 +192,14 @@ class _AppShellState extends State<AppShell>
             ),
           ),
         ),
-        // 左缘手势条：opaque 独占左缘触摸（Stack 命中测试自上而下，命中后
-        // 不再交给下层 PageView），保证"从屏幕左边向右滑动关闭"一定生效。
+        // 左缘右滑关闭和下层队列手柄共用触摸起点，不能拦截长按排序。
         Positioned(
           left: 0,
           top: topBarBottom,
           bottom: bottomControlsHeight,
           width: isWatch ? 24 : 60,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+            behavior: HitTestBehavior.translucent,
             onHorizontalDragStart: (details) {
               _playerDragStartValue = _playerController.value;
               _playerScreenWidth = MediaQuery.sizeOf(context).width;
