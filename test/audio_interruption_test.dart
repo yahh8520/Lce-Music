@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -119,12 +120,17 @@ class _Player extends Fake implements AudioPlayer {
 }
 
 class _Handler extends Fake implements MusicAudioHandler {
+  List<Song>? publishedQueue;
+  int? publishedIndex;
   @override
   Future<void> setSongQueue({
     required List<Song> queueSongs,
     required int queueIndex,
     Song? currentSong,
-  }) async {}
+  }) async {
+    publishedQueue = queueSongs;
+    publishedIndex = queueIndex;
+  }
 
   @override
   final _Player audioPlayer = _Player();
@@ -925,6 +931,88 @@ void main() {
     expect(await player.addToQueue(localB), isFalse);
     await player.next();
     expect(player.currentSong, same(localA));
+  });
+
+  test('移动和删除仅同步媒体队列，清空不重播且重启后不再补回来源歌单', () async {
+    await player.settingsRestored;
+    await player.playSong(
+      localB,
+      queue: [localA, localB, localC],
+      origin: const QueueOrigin.playlist(id: 'P', title: '测试歌单'),
+    );
+    await player.pause();
+    final lookups = api.netEaseQualities.length;
+    await player.moveQueueSong(0, 2);
+    expect(player.queue, [localB, localC, localA]);
+    expect(handler.publishedIndex, 0);
+    await player.removeQueueSong(0);
+    expect(player.queue, hasLength(3));
+    await player.removeQueueSong(2);
+    expect(player.queueOrigin?.title, '测试歌单');
+    expect(handler.publishedQueue, [localB, localC]);
+    await player.clearQueueKeepingCurrent();
+    expect(handler.publishedQueue, [localB]);
+    expect(handler.publishedIndex, 0);
+    expect(player.currentSong, same(localB));
+    expect(player.queueOrigin, isNull);
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(api.netEaseQualities, hasLength(lookups));
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    final prefs = await SharedPreferences.getInstance();
+    final saved =
+        jsonDecode(prefs.getString('playback.state_snapshot')!) as Map;
+    expect(saved['origin'], isNull);
+    expect(saved['queue'], hasLength(1));
+  });
+
+  test('随机插队可撤销，编辑后不能用旧提示还原，删除后不会再抽到已移除的歌', () async {
+    await player.settingsRestored;
+    player.queue = [localA, localB, localC];
+    player.currentSong = localB;
+    player.cyclePlaybackMode();
+    await player.addToQueue(localA);
+    expect(player.isQueuedNext(localA), isTrue);
+    expect(await player.undoQueueNext(player.queue), isTrue);
+    expect(player.queue, [localA, localB, localC]);
+    expect(player.isQueuedNext(localA), isFalse);
+    await player.addToQueue(localA);
+    final expected = player.queue;
+    await player.moveQueueSong(2, 0);
+    expect(await player.undoQueueNext(expected), isFalse);
+    await player.next();
+    expect(player.currentSong, same(localA));
+    expect(player.isQueuedNext(localA), isFalse);
+    await player.removeQueueSong(0);
+    await player.previous();
+    expect(player.currentSong, same(localB));
+    await player.next();
+    expect(player.currentSong, same(localA));
+  });
+
+  test('插队后切换随机模式并后台补齐，仍优先播放指定歌曲', () async {
+    await player.settingsRestored;
+    player.queue = [localA, localB];
+    player.currentSong = localA;
+    await player.addToQueue(localB);
+    player.cyclePlaybackMode();
+    final refreshedB = Song(
+      id: localB.id,
+      hash: localB.hash,
+      title: localB.title,
+      artist: localB.artist,
+      source: localB.source,
+    );
+    expect(
+      await player.replaceQueueIfMatches(
+        expectedQueue: [localA, localB],
+        newQueue: [localA, localC, refreshedB],
+      ),
+      isTrue,
+    );
+    expect(player.queue, [localA, refreshedB, localC]);
+    expect(player.isQueuedNext(refreshedB), isTrue);
+    await player.next();
+    expect(player.currentSong, same(refreshedB));
   });
 
   test('随机播放优先播放指定的下一首，并能返回原曲', () async {

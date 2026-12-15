@@ -17,6 +17,28 @@ class ShuffleCycle<T> {
   final List<T> _history = <T>[];
   int _historyIndex = -1;
 
+  ShuffleCycle<T> copy() => ShuffleCycle<T>(random: _random)
+    .._items = List.of(_items)
+    .._remaining = List.of(_remaining)
+    .._history.addAll(_history)
+    .._historyIndex = _historyIndex;
+
+  // 编辑只会删除或移动已有歌曲，保留随机轮次和可回退的播放历史。
+  void retainQueue(Iterable<T> items, {required T current}) {
+    if (_items.isEmpty) {
+      reset(items, current: current);
+      return;
+    }
+    _items = _unique(items);
+    final kept = _items.toSet();
+    _remaining.removeWhere((item) => !kept.contains(item));
+    _historyIndex -= _history
+        .take(_historyIndex + 1)
+        .where((item) => !kept.contains(item))
+        .length;
+    _history.removeWhere((item) => !kept.contains(item));
+  }
+
   void clear() {
     // [markPlayed] may be called before the next reset (for example when a
     // restored queue is played immediately), so these lists must stay mutable.

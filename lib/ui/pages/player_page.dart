@@ -6,6 +6,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../adaptive_layout.dart';
+import '../app_theme.dart';
 import '../design_tokens.dart';
 import '../widgets/song_artwork.dart';
 import '../widgets/status_bar_overlay.dart';
@@ -319,7 +320,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
                                   isWatch: isWatch,
                                 ),
                                 Theme(
-                                  data: ThemeData.dark(useMaterial3: true),
+                                  data: AppTheme.dark(),
                                   child: Material(
                                     color: Colors.black.withValues(alpha: .35),
                                     child: PlayerQueueView(

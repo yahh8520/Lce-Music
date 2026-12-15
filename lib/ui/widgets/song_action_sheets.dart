@@ -429,7 +429,27 @@ Future<void> addSongToQueueWithFeedback({
 }) async {
   try {
     final added = await player.addToQueue(song);
-    Toast.show(added ? '已设为下一首播放' : '当前歌曲已在播放中');
+    if (!added) {
+      Toast.info('当前歌曲已在播放中');
+      return;
+    }
+    final expected = player.queue;
+    Toast.show(
+      '已设为下一首播放',
+      duration: const Duration(seconds: 4),
+      action: (
+        label: '撤销',
+        onPressed: () async {
+          try {
+            if (!await player.undoQueueNext(expected)) {
+              Toast.info('播放队列已变化，无法撤销');
+            }
+          } catch (_) {
+            Toast.error('撤销失败，请稍后重试');
+          }
+        },
+      ),
+    );
   } catch (error) {
     Toast.error('添加失败：$error');
   }

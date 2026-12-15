@@ -15,6 +15,7 @@ import 'package:lce_music/ui/app_theme.dart';
 import 'package:lce_music/ui/pages/player_page.dart';
 import 'package:lce_music/ui/pages/playlist_detail_page.dart';
 import 'package:lce_music/ui/widgets/player_queue_view.dart';
+import 'package:lce_music/ui/widgets/toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestPlayer extends PlayerController {
@@ -119,6 +120,125 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
+  Future<void> showQueue(WidgetTester tester, {double scale = 1}) async {
+    setScreen(tester);
+    await initializePlayer();
+    player.queue = songs.take(5).toList();
+    player.changeTrack(songs[1]);
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: Toast.navigatorKey,
+        home: Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: PlayerQueueView(player: player, auth: auth),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('队列搜索歌手与歌名，选中结果保留全部歌曲并可定位', (tester) async {
+    await showQueue(tester);
+    final original = player.queue;
+    await tester.tap(find.byTooltip('搜索队列'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'artist');
+    await tester.pump();
+    expect(find.textContaining('找到 5 首'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '004');
+    await tester.pump();
+    expect(find.textContaining('找到 1 首'), findsOneWidget);
+    await tester.tap(find.text('Track 004', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(player.queue, same(original));
+    expect(player.currentSong, same(songs[4]));
+    expect(find.byTooltip('定位到当前歌曲'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('左滑只展开操作，编辑移除和清空保留当前曲', (tester) async {
+    await showQueue(tester);
+    await tester.drag(find.text('Track 001'), const Offset(-125, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('移除'), findsNothing);
+    await tester.drag(find.text('Track 000'), const Offset(-125, 0));
+    await tester.pumpAndSettle();
+    expect(player.queue, hasLength(5));
+    await tester.tap(find.text('移除'));
+    await tester.pumpAndSettle();
+    expect(player.queue.first, same(songs[1]));
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('从队列移除'), findsNWidgets(3));
+    await tester.tap(find.byTooltip('从队列移除').first);
+    await tester.pumpAndSettle();
+    expect(player.queue, hasLength(3));
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(player.queue, hasLength(3));
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认清空'));
+    await tester.pumpAndSettle();
+    expect(player.queue, [songs[1]]);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('编辑模式长按拖动改变顺序，不切换当前曲', (tester) async {
+    await showQueue(tester);
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(ReorderableDelayedDragStartListener).first),
+    );
+    await tester.pump(const Duration(milliseconds: 650));
+    for (var i = 0; i < 14; i++) {
+      await gesture.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.pumpAndSettle();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(player.queue.indexOf(songs.first), 2);
+    expect(player.currentSong, same(songs[1]));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('窄屏仍能定位并查看歌曲操作', (tester) async {
+    await showQueue(tester);
+    tester.view.physicalSize = const Size(240, 260);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('定位到当前歌曲'));
+    await tester.pumpAndSettle();
+    expect(find.text(songs[1].title).hitTestable(), findsOneWidget);
+    expect(find.byTooltip('歌曲操作').hitTestable(), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('小屏大字号通过更多指定下一首，可撤销恢复原序', (tester) async {
+    await showQueue(tester, scale: 1.45);
+    tester.view.physicalSize = const Size(320, 680);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('歌曲操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下一首播放'));
+    await tester.pumpAndSettle();
+    expect(player.queue, [songs[1], songs[0], ...songs.skip(2).take(3)]);
+    expect(find.text('下一首'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(player.queue, songs.take(5).toList());
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the queue follows lyrics and locate jumps to a distant track', (
     tester,
   ) async {
@@ -169,7 +289,10 @@ void main() {
       isTrue,
     );
 
-    await tester.tap(find.byTooltip('歌词'));
+    await tester.drag(
+      find.byTooltip('歌曲操作').hitTestable().first,
+      const Offset(365, 0),
+    );
     await tester.pumpAndSettle();
     expect(find.text('暂无歌词').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('播放封面'));

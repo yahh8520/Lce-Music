@@ -9,7 +9,6 @@ import 'artwork.dart';
 import 'favorite_button.dart';
 import 'marquee_text.dart';
 import 'player_queue_view.dart';
-import 'toast.dart';
 
 class CarLeftPlayerPanel extends StatelessWidget {
   const CarLeftPlayerPanel({
@@ -384,13 +383,6 @@ class CarLeftPlayerPanel extends StatelessWidget {
           player: player,
           auth: auth,
           onSongSelected: () => Navigator.of(sheetContext).pop(),
-          onClear: () {
-            final current = player.currentSong;
-            if (current == null) return;
-            Navigator.of(sheetContext).pop();
-            player.playSong(current, queue: [current]);
-            Toast.success('已清空播放队列');
-          },
         ),
       ),
     );
