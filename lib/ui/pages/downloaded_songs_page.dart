@@ -203,6 +203,11 @@ class _DownloadedList extends StatelessWidget {
               for (final (_, entry) in completed)
                 _DownloadedSongRow(
                   entry: entry,
+                  // 点击时按页面顺序生成快照，后续排序不改变正在播放的队列。
+                  onPlay: () => player.playSong(
+                    entry.song,
+                    queue: [for (final (_, item) in completed) item.song],
+                  ),
                   api: api,
                   auth: auth,
                   player: player,
@@ -270,6 +275,7 @@ class _DownloadedList extends StatelessWidget {
 class _DownloadedSongRow extends StatelessWidget {
   const _DownloadedSongRow({
     required this.entry,
+    required this.onPlay,
     required this.api,
     required this.auth,
     required this.player,
@@ -277,6 +283,7 @@ class _DownloadedSongRow extends StatelessWidget {
   });
 
   final DownloadEntry entry;
+  final VoidCallback onPlay;
   final MusicApi api;
   final AuthController auth;
   final PlayerController player;
@@ -314,9 +321,7 @@ class _DownloadedSongRow extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.play_circle_fill_rounded),
             color: colorScheme.primary,
-            onPressed: () {
-              player.playSong(song);
-            },
+            onPressed: onPlay,
           ),
           IconButton(
             icon: const Icon(Icons.more_vert_rounded),
@@ -324,7 +329,7 @@ class _DownloadedSongRow extends StatelessWidget {
           ),
         ],
       ),
-      onTap: () => player.playSong(song),
+      onTap: onPlay,
     );
   }
 

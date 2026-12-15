@@ -245,6 +245,29 @@ class AuthController extends ChangeNotifier {
     });
   }
 
+  Future<PlaylistSummary> createPlaylistForQueue(String name) async {
+    if (!isLoggedIn) throw ApiException('请先登录后再保存');
+    final generation = _likeSessionGeneration;
+    final title = name.trim();
+    final previous = createdPlaylists.map((item) => item.listId).toSet();
+    if (title.isEmpty || createdPlaylists.any((p) => p.title == title)) {
+      throw ApiException('请输入未使用的歌单名称');
+    }
+    await createPlaylist(title);
+    if (generation != _likeSessionGeneration) throw ApiException('账号已切换，请重新保存');
+    if (errorMessage != null) throw ApiException(errorMessage!);
+    // 创建接口没有约定返回 ID，只接受唯一匹配的新歌单，避免误写同名旧歌单。
+    final matches = createdPlaylists.where(
+      (item) =>
+          item.title == title &&
+          !item.isLikedPlaylist &&
+          item.listId?.isNotEmpty == true &&
+          !previous.contains(item.listId),
+    );
+    if (matches.length != 1) throw ApiException('未能确认新歌单，请刷新歌单列表后查看');
+    return matches.single;
+  }
+
   Future<void> collectPlaylist(PlaylistSummary playlist) async {
     await _run(() async {
       await _api.collectPlaylist(

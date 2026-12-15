@@ -6,6 +6,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../adaptive_layout.dart';
+import '../app_theme.dart';
 import '../design_tokens.dart';
 import '../widgets/song_artwork.dart';
 import '../widgets/status_bar_overlay.dart';
@@ -24,6 +25,7 @@ import '../widgets/audio_effects_sheet.dart';
 import '../widgets/audio_quality_sheet.dart';
 import '../widgets/blurred_lyric_view.dart';
 import '../widgets/retryable_network_image.dart';
+import '../widgets/lyric_calibration_sheet.dart';
 import '../widgets/playback_speed_sheet.dart';
 import '../widgets/player_queue_view.dart';
 import '../widgets/sleep_timer_sheet.dart';
@@ -208,6 +210,19 @@ SongSheetAction _addPlayingSongAction(
   );
 }
 
+SongSheetAction _lyricCalibrationAction(
+  BuildContext context,
+  PlayerController player,
+  Song song,
+) {
+  return SongSheetAction(
+    icon: Icons.schedule_rounded,
+    title: '歌词校准',
+    isGrid: true,
+    onTap: () => showLyricCalibrationSheet(context, player, song),
+  );
+}
+
 class _PlayerBodyState extends State<_PlayerBody> {
   static const _posterPage = 0;
   static const _lyricPage = 1;
@@ -319,7 +334,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
                                   isWatch: isWatch,
                                 ),
                                 Theme(
-                                  data: ThemeData.dark(useMaterial3: true),
+                                  data: AppTheme.dark(),
                                   child: Material(
                                     color: Colors.black.withValues(alpha: .35),
                                     child: PlayerQueueView(
@@ -723,6 +738,7 @@ class _LandscapeHeader extends StatelessWidget {
       song: song,
       actions: [
         _addPlayingSongAction(context, auth, song),
+        _lyricCalibrationAction(context, player, song),
         SongSheetAction(
           icon: Icons.speed_rounded,
           title: '倍速播放',
@@ -1077,7 +1093,7 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
     _loadLyricScale();
     _lyricController = LyricController();
     _lyricController.setOnTapLineCallback((position) {
-      widget.player.seek(position);
+      widget.player.seekToLyric(position);
     });
     _lyricController.isSelectingNotifier.addListener(_onSelectingChanged);
     // 车机全屏布局下，歌词并非由父级 rebuild 传入（_PlayerPage 仅在
@@ -1192,6 +1208,11 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
   }
 
   void _syncTicker() {
+    if (!widget.player.isPlaying &&
+        !_isUserSelecting &&
+        !widget.player.isScrubbing) {
+      _lyricController.setProgress(widget.player.lyricPosition);
+    }
     final shouldTick =
         widget.player.isPlaying &&
         _loadedLyrics.isNotEmpty &&
@@ -1208,7 +1229,7 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
     if (!mounted || widget.player.isScrubbing) {
       return;
     }
-    _lyricController.setProgress(widget.player.smoothPosition);
+    _lyricController.setProgress(widget.player.lyricPosition);
   }
 
   @override
@@ -1511,6 +1532,7 @@ class _TopBar extends StatelessWidget {
             song: song,
           ),
         ),
+        _lyricCalibrationAction(context, player, song),
         // List actions
         SongSheetAction(
           icon: Icons.info_outline_rounded,
@@ -1785,11 +1807,12 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
   int _currentIndex = -1;
   List<LyricLine> _lastLyrics = const [];
   bool _lastIsPreparing = false;
+  Duration _lastOffset = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _positionNotifier.value = widget.player.smoothPosition;
+    _positionNotifier.value = widget.player.lyricPosition;
     _lastLyrics = widget.player.lyrics;
     _lastIsPreparing = widget.player.isPreparing;
     _currentIndex = _activeLyricIndexFor(_lastLyrics, _positionNotifier.value);
@@ -1806,7 +1829,7 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
       widget.player.addListener(_syncTicker);
     }
     if (!widget.player.isScrubbing) {
-      _positionNotifier.value = widget.player.smoothPosition;
+      _positionNotifier.value = widget.player.lyricPosition;
     }
     _syncTicker();
   }
@@ -1822,10 +1845,13 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
   void _syncTicker() {
     final lyricsChanged = !identical(widget.player.lyrics, _lastLyrics);
     final preparingChanged = widget.player.isPreparing != _lastIsPreparing;
-    if (lyricsChanged || preparingChanged) {
+    if (lyricsChanged ||
+        preparingChanged ||
+        _lastOffset != widget.player.lyricOffset) {
+      _lastOffset = widget.player.lyricOffset;
       _lastLyrics = widget.player.lyrics;
       _lastIsPreparing = widget.player.isPreparing;
-      _positionNotifier.value = widget.player.smoothPosition;
+      _positionNotifier.value = widget.player.lyricPosition;
       _currentIndex = _activeLyricIndexFor(
         _lastLyrics,
         _positionNotifier.value,
@@ -1852,7 +1878,7 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
     }
     final lyrics = widget.player.lyrics;
     if (lyrics.isEmpty) return;
-    final newPos = widget.player.smoothPosition;
+    final newPos = widget.player.lyricPosition;
     _positionNotifier.value = newPos;
     final newIndex = _activeLyricIndexFor(lyrics, newPos);
     // 只有换行时才调用 setState 重建组件树，避免卡拉OK逐字进度每帧全量 rebuild
@@ -2443,7 +2469,7 @@ class _LyricViewportState extends State<_LyricViewport> {
     super.initState();
     _lyricController = LyricController();
     _lyricController.setOnTapLineCallback((position) {
-      widget.player.seek(position);
+      widget.player.seekToLyric(position);
     });
     _lyricController.isSelectingNotifier.addListener(_onSelectingChanged);
     _syncLyrics();
@@ -2497,6 +2523,11 @@ class _LyricViewportState extends State<_LyricViewport> {
   }
 
   void _syncTicker() {
+    if (!widget.player.isPlaying &&
+        !_isUserSelecting &&
+        !widget.player.isScrubbing) {
+      _lyricController.setProgress(widget.player.lyricPosition);
+    }
     final shouldTick =
         widget.isPageVisible &&
         widget.player.isPlaying &&
@@ -2514,7 +2545,7 @@ class _LyricViewportState extends State<_LyricViewport> {
     if (!mounted || widget.player.isScrubbing) {
       return;
     }
-    _lyricController.setProgress(widget.player.smoothPosition);
+    _lyricController.setProgress(widget.player.lyricPosition);
   }
 
   @override

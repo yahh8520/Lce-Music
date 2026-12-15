@@ -161,12 +161,8 @@ class _HomePageState extends State<HomePage> {
       Future<void>.delayed(const Duration(seconds: 2)),
     ]);
     if (!mounted || _hasAutoPlayed) return;
-    // 已有歌曲正在播放（例如通知栏/后台恢复），不抢占。
-    if (widget.player.isPlaying) {
-      _hasAutoPlayed = true;
-      return;
-    }
-    if (!widget.player.autoPlayOnStartupEnabled) return;
+    // 通知栏已经点播但音源尚未就绪时，也要让用户的操作优先。
+    if (!widget.player.canAutoPlayOnStartup) return;
     final songs = data.daily.songs;
     if (songs.isEmpty) {
       // 推荐歌单不可用（无网/无缓存）时的降级：预加载上次播放的歌曲。
@@ -192,8 +188,7 @@ class _HomePageState extends State<HomePage> {
       Future<void>.delayed(delay, () {
         if (!mounted) return;
         // 二次校验：等待期间用户可能已手动开始播放或关闭开关。
-        if (!widget.player.autoPlayOnStartupEnabled) return;
-        if (widget.player.isPlaying) return;
+        if (!widget.player.canAutoPlayOnStartup) return;
         widget.player.playSong(
           songs.first,
           queue: List<Song>.of(songs),
@@ -475,12 +470,9 @@ class _HomePageState extends State<HomePage> {
 
     setState(() => _isStartingPersonalFm = true);
     try {
-      final success = await widget.player.startPersonalFm(
+      await widget.player.startPersonalFm(
         initialSongs: _personalFmPreviewSongs,
       );
-      if (!success) {
-        Toast.error(widget.player.errorMessage ?? '私人 FM 加载失败，请稍后再试');
-      }
     } finally {
       if (mounted) {
         setState(() => _isStartingPersonalFm = false);
@@ -508,11 +500,12 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadShortVideoFm({bool play = false}) async {
     if (!mounted || _isLoadingShortVideoFm) return;
+    final isCurrent = play ? widget.player.beginStationRequest() : null;
     setState(() => _isLoadingShortVideoFm = true);
     try {
       // 预览只保留首歌。点击时和电台页一样重新取歌，用同一批结果更新卡片和队列。
       final songs = await widget.api.fmSongs(_shortVideoFmStation);
-      if (!mounted) return;
+      if (!mounted || isCurrent?.call() == false) return;
       if (songs.isEmpty) {
         if (play) Toast.info('短视频热门歌电台暂时没有可播放歌曲');
         return;
@@ -522,7 +515,7 @@ class _HomePageState extends State<HomePage> {
         await widget.player.playSong(songs.first, queue: songs);
       }
     } catch (error) {
-      if (mounted && play) {
+      if (mounted && isCurrent?.call() == true) {
         Toast.error('短视频热门歌加载失败：$error');
       }
     } finally {
@@ -1987,11 +1980,12 @@ class _RadioSectionState extends State<_RadioSection> {
       return;
     }
 
+    final isCurrent = widget.player.beginStationRequest();
     setState(() => _loadingStationId = station.id);
     try {
       final songs = await widget.api.fmSongs(station);
       final queue = songs.isEmpty ? station.previewSongs : songs;
-      if (!mounted) {
+      if (!mounted || !isCurrent()) {
         return;
       }
       if (queue.isEmpty) {
@@ -2000,7 +1994,7 @@ class _RadioSectionState extends State<_RadioSection> {
       }
       widget.player.playSong(queue.first, queue: queue);
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || !isCurrent()) {
         return;
       }
       Toast.error('电台加载失败：$error');

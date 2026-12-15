@@ -467,7 +467,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
       queue: startedQueue,
       origin: _currentQueueOrigin,
     );
-    if (mounted) _showPlaybackErrorIfNeeded();
 
     // 复用进页时的刷新补齐队列，离开详情页后也能继续生效。
     if (entryRefresh != null) {
@@ -501,16 +500,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     } catch (_) {
       // 进入页面时的刷新失败不影响已经建立的本地播放队列。
     }
-  }
-
-  void _showPlaybackErrorIfNeeded() {
-    final error = widget.player.errorMessage;
-    if (error == null || error.isEmpty) return;
-    final message = error.replaceFirst(
-      RegExp(r'^(Exception|Bad state):\s*'),
-      '',
-    );
-    Toast.error('播放失败：$message');
   }
 
   /// 专辑详情：补全封面与介绍。

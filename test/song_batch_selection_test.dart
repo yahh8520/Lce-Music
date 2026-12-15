@@ -11,6 +11,7 @@ import 'package:lce_music/services/search_ui_settings.dart';
 import 'package:lce_music/ui/pages/playlist_detail_page.dart';
 import 'package:lce_music/ui/pages/search_page.dart';
 import 'package:lce_music/ui/widgets/song_selection_bar.dart';
+import 'package:lce_music/ui/widgets/queue_playlist_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _first = Song(id: '1', hash: 'a', title: '第一首', artist: '歌手');
@@ -25,6 +26,23 @@ const _playlist = PlaylistSummary(
 );
 
 class _Api extends Fake implements MusicApi {
+  int creates = 0;
+  final extra = <PlaylistSummary>[];
+
+  @override
+  Future<void> createPlaylist(String name, {bool private = false}) async {
+    creates++;
+    extra.add(
+      PlaylistSummary(
+        id: 'new',
+        title: name,
+        sourceGlobalId: 'new-global',
+        listId: '456',
+        type: 0,
+      ),
+    );
+  }
+
   final writes = <(String, List<Song>)>[];
   var failWrite = false;
 
@@ -53,7 +71,7 @@ class _Api extends Fake implements MusicApi {
   Future<List<PlaylistSummary>> userPlaylists({
     int page = 1,
     int pageSize = 30,
-  }) async => [_playlist];
+  }) async => [_playlist, ...extra];
 
   @override
   Future<void> addSongsToPlaylist(String listId, List<Song> songs) async {
@@ -119,6 +137,79 @@ void main() {
     player.downloadController.dispose();
     player.dispose();
     SearchUiSettings.instance.showHotSearch.value = true;
+  });
+
+  Future<void> showQueueSheet(
+    WidgetTester tester, {
+    required bool favorite,
+  }) async {
+    const unsupported = Song(
+      id: 'ne',
+      title: '其他',
+      artist: '歌手',
+      hash: 'c',
+      source: SongSource.netease,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => saveQueueToPlaylist(context, auth, [
+                _second,
+                unsupported,
+                _first,
+                _second,
+              ], favorite: favorite),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('跳过 2 首'), findsOneWidget);
+  }
+
+  testWidgets('队列保存只写入新歌单，过滤混合音源和重复项，重试时不重复创建', (tester) async {
+    await showQueueSheet(tester, favorite: false);
+    await tester.enterText(find.byType(TextField), _playlist.title);
+    await tester.tap(find.text('创建并保存'));
+    await tester.pumpAndSettle();
+    expect(api.creates, 0);
+    expect(api.writes, isEmpty);
+    await tester.enterText(find.byType(TextField), '新歌单');
+    api.failWrite = true;
+    await tester.tap(find.text('创建并保存'));
+    await tester.pumpAndSettle();
+    expect(api.creates, 1);
+    expect(api.writes.single.$1, '456');
+    api.failWrite = false;
+    await tester.tap(find.text('重试添加'));
+    await tester.pumpAndSettle();
+    expect(api.creates, 1);
+    expect(api.writes.last.$2, [_second, _first]);
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('收藏全部需确认，仅写入我喜欢', (tester) async {
+    const liked = PlaylistSummary(
+      id: 'liked',
+      title: '我喜欢',
+      type: 0,
+      listId: '789',
+      isDefault: 2,
+    );
+    auth.playlists = [_playlist, liked];
+    api.extra.add(liked);
+    await showQueueSheet(tester, favorite: true);
+    expect(api.writes, isEmpty);
+    await tester.tap(find.text('确认收藏'));
+    await tester.pumpAndSettle();
+    expect(api.writes.single.$1, '789');
+    expect(api.writes.single.$2, [_second, _first]);
+    expect(api.creates, 0);
   });
 
   testWidgets('单曲搜索复用全选和反选，只将选中的歌曲下载', (tester) async {

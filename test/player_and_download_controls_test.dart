@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_lyric/flutter_lyric.dart' show LyricView;
 import 'package:lce_music/controllers/auth_controller.dart';
 import 'package:lce_music/controllers/download_controller.dart';
 import 'package:lce_music/controllers/player_controller.dart';
@@ -11,8 +12,10 @@ import 'package:lce_music/services/cache_service.dart';
 import 'package:lce_music/services/download_service.dart';
 import 'package:lce_music/services/music_api.dart';
 import 'package:lce_music/services/music_audio_handler.dart';
+import 'package:lce_music/services/super_lyric_service.dart';
 import 'package:lce_music/ui/pages/downloaded_songs_page.dart';
 import 'package:lce_music/ui/pages/player_page.dart';
+import 'package:lce_music/ui/widgets/blurred_lyric_view.dart';
 import 'package:lce_music/ui/widgets/mini_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -48,6 +51,29 @@ class _TestPlayer extends PlayerController {
   _TestPlayer(MusicApi api) : super(api, MusicAudioHandler());
 
   final transportActions = <String>[];
+  Duration? requestedSeek;
+  @override
+  Future<void> seek(Duration position) async => requestedSeek = position;
+
+  void changeTrack(Song song) {
+    currentSong = song;
+    notifyListeners();
+  }
+
+  Song? requestedSong;
+  List<Song>? requestedQueue;
+
+  @override
+  Future<void> playSong(
+    Song song, {
+    List<Song>? queue,
+    bool preservePersonalFmSession = false,
+    QueueOrigin? origin,
+    bool userInitiated = true,
+  }) async {
+    requestedSong = song;
+    requestedQueue = queue;
+  }
 
   @override
   Future<void> previous() async {
@@ -126,6 +152,202 @@ void main() {
     await theme.setCarModeEnabled(carMode);
     await tester.pumpWidget(MaterialApp(home: home));
     await tester.pumpAndSettle();
+  }
+
+  const other = Song(
+    id: '1',
+    title: '测试歌曲',
+    artist: '歌手',
+    hash: 'test-hash',
+    source: SongSource.netease,
+  );
+  const timedLyrics = [
+    LyricLine(time: Duration.zero, text: '第一句歌词'),
+    LyricLine(time: Duration(seconds: 2), text: '第二句歌词'),
+  ];
+
+  Future<void> openCalibration(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('歌词校准'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('歌词校准'));
+    await tester.pumpAndSettle();
+    expect(find.text('歌词时间校准'), findsOneWidget);
+  }
+
+  test('歌词校准按音源和曲目保存，重建播放器后恢复，点歌词反向换算', () async {
+    player.currentSong = _song;
+    player.previewLyricOffset(const Duration(milliseconds: -200));
+    expect(await player.saveLyricOffset(), isTrue);
+    await player.seekToLyric(const Duration(seconds: 2));
+    expect(player.requestedSeek, const Duration(milliseconds: 1800));
+    player.currentSong = other;
+    expect(player.lyricOffset, Duration.zero);
+    player.currentSong = const Song(
+      id: '2',
+      title: '测试歌曲',
+      artist: '歌手',
+      hash: 'live',
+    );
+    expect(player.lyricOffset, Duration.zero);
+    final restored = _TestPlayer(api)..currentSong = _song;
+    addTearDown(restored.dispose);
+    await restored.settingsRestored;
+    expect(restored.lyricOffset, const Duration(milliseconds: -200));
+    expect(restored.lyricPosition, const Duration(milliseconds: 200));
+    restored.previewLyricOffset(Duration.zero);
+    expect(await restored.saveLyricOffset(), isTrue);
+    player.currentSong = _song;
+    expect(player.lyricOffset, Duration.zero);
+  });
+
+  testWidgets('歌词校准切歌自动退出，放弃未保存的预览', (tester) async {
+    player.currentSong = _song;
+    player.lyrics = timedLyrics;
+    await pumpPage(tester, PlayerPage(player: player, auth: auth));
+    await openCalibration(tester);
+    await tester.tap(find.text('提前 0.2 秒'));
+    await tester.pumpAndSettle();
+    expect(find.text('−0.2 秒'), findsOneWidget);
+    player.changeTrack(other);
+    await tester.pumpAndSettle();
+    expect(find.text('歌词时间校准'), findsNothing);
+    expect(player.lyricOffset, Duration.zero);
+    player.changeTrack(_song);
+    expect(player.lyricOffset, Duration.zero);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('播放页歌词校准实时更新预览，返回时撤销', (tester) async {
+    player.currentSong = _song;
+    player.lyrics = timedLyrics;
+    player.position = const Duration(milliseconds: 2100);
+    await pumpPage(tester, PlayerPage(player: player, auth: auth));
+    final first = find.text('第一句歌词', findRichText: true);
+    expect(first, findsNothing);
+    await openCalibration(tester);
+    await tester.tap(find.text('延后 0.2 秒'));
+    await tester.pumpAndSettle();
+    expect(first, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(first, findsNothing);
+    expect(player.lyricOffset, Duration.zero);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('系统歌词校准同步行和逐字时间，提前不能产生负时间', (tester) async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('kgka_music_hl/super_lyric'),
+          (call) async {
+            calls.add(call);
+            return true;
+          },
+        );
+    await SuperLyricService().sendLyric(
+      song: _song,
+      line: const LyricLine(
+        time: Duration(milliseconds: 100),
+        text: '歌',
+        duration: Duration(milliseconds: 900),
+        words: [
+          LyricWord(
+            text: '歌',
+            time: Duration(milliseconds: 300),
+            duration: Duration(milliseconds: 500),
+          ),
+        ],
+      ),
+      offset: const Duration(milliseconds: -200),
+    );
+    final payload = calls
+        .lastWhere((call) => call.method == 'sendLyric')
+        .arguments;
+    expect(payload['lyricStartTime'], 0);
+    expect(payload['lyricEndTime'], 800);
+    expect(payload['words'].single['startTime'], 100);
+    expect(payload['words'].single['endTime'], 600);
+  });
+
+  testWidgets('桌面歌词校准同步当前行和卡拉 OK 进度，不移动音频', (tester) async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('kgka_music_hl/desktop_lyrics'),
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+    player.currentSong = _song;
+    player.lyrics = timedLyrics;
+    player.position = const Duration(milliseconds: 2100);
+    player.desktopLyricsEnabled = true;
+    await player.setDesktopLyricsPreviewVisible(true);
+    calls.clear();
+    player.previewLyricOffset(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(
+      calls.lastWhere((c) => c.method == 'updateLyrics').arguments['current'],
+      '第一句歌词',
+    );
+    expect(
+      calls
+          .lastWhere((c) => c.method == 'updateKaraokeProgress')
+          .arguments['progress'],
+      closeTo(.85, .001),
+    );
+    expect(player.position, const Duration(milliseconds: 2100));
+  });
+
+  for (final carMode in [false, true]) {
+    testWidgets('${carMode ? '车机' : '手机'}歌词校准暂停预览、连续微调、完成及取消', (tester) async {
+      player.currentSong = _song;
+      player.lyrics = timedLyrics;
+      player.position = const Duration(milliseconds: 2100);
+      await pumpPage(
+        tester,
+        PlayerPage(player: player, auth: auth),
+        carMode: carMode,
+      );
+      if (!carMode) {
+        await tester.tap(find.byTooltip('歌词'));
+        await tester.pumpAndSettle();
+      }
+      final controller = carMode
+          ? tester.widget<LyricView>(find.byType(LyricView)).controller
+          : tester
+                .widget<BlurredLyricView>(find.byType(BlurredLyricView))
+                .controller;
+      await openCalibration(tester);
+      await tester.tap(find.text('延后 0.2 秒'));
+      await tester.tap(find.text('延后 0.2 秒'));
+      await tester.pumpAndSettle();
+      expect(find.text('+0.4 秒'), findsOneWidget);
+      expect(
+        controller.progressNotifier.value,
+        const Duration(milliseconds: 1700),
+      );
+      expect(player.activeLyricIndex, 0);
+      expect(player.position, const Duration(milliseconds: 2100));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await openCalibration(tester);
+      await tester.tap(find.text('恢复默认'));
+      await tester.pumpAndSettle();
+      expect(player.activeLyricIndex, 1);
+      await tester.tap(find.byTooltip('取消校准'));
+      await tester.pumpAndSettle();
+      expect(player.lyricOffset, const Duration(milliseconds: 400));
+      expect(
+        controller.progressNotifier.value,
+        const Duration(milliseconds: 1700),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   for (final carMode in [false, true]) {
@@ -410,6 +632,57 @@ void main() {
     await theme.setMiniPlayerFavoriteVisible(false);
     await tester.pump();
     expect(favorite, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('下载列表点击歌曲或播放按钮只按当前排序播放已完成歌曲', (tester) async {
+    DownloadEntry entry(String title, int day, DownloadStatus status) {
+      return DownloadEntry(
+        song: Song(id: title, title: title, artist: '歌手', hash: title),
+        quality: AudioQuality.standard,
+        status: status,
+        downloadedAt: DateTime.utc(2026, 10, day),
+        progress: 0.5,
+      );
+    }
+
+    final older = entry('较早', 1, DownloadStatus.downloaded);
+    final newer = entry('最新', 2, DownloadStatus.downloaded);
+    final downloads = _TestDownloads(api, [
+      older,
+      entry('下载失败', 3, DownloadStatus.failed),
+      entry('下载中', 4, DownloadStatus.downloading),
+      newer,
+    ]);
+    addTearDown(downloads.dispose);
+    player.queue = [_song];
+    await pumpPage(
+      tester,
+      DownloadedSongsPage(
+        api: api,
+        auth: auth,
+        player: player,
+        downloads: downloads,
+      ),
+    );
+    await tester.tap(find.text('最新'));
+    expect(player.requestedSong, same(newer.song));
+    expect(player.requestedQueue, [newer.song, older.song]);
+    final previous = player.requestedQueue;
+
+    await tester.tap(find.byTooltip('下载排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('下载时间升序'),
+        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.play_circle_fill_rounded).first);
+    expect(player.requestedSong, same(older.song));
+    expect(player.requestedQueue, [older.song, newer.song]);
+    expect(previous, [newer.song, older.song]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

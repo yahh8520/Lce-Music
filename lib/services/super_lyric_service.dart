@@ -96,20 +96,19 @@ class SuperLyricService {
     required Song song,
     required LyricLine line,
     Duration? lineEndTime,
+    Duration offset = Duration.zero,
   }) async {
     // 只按平台门控；注册状态交给下方自愈块处理。
     // ⚠️ 不能在这里写 `|| !_registered` 提前返回，否则下方自愈注册
     // 变成不可达死代码，注册失败过的会话将永远发不出歌词。
     if (!isSupportedPlatform) return;
-    final int endMs;
-    if (lineEndTime != null) {
-      endMs = lineEndTime.inMilliseconds;
-    } else if (line.duration != null) {
-      endMs = line.time.inMilliseconds + line.duration!.inMilliseconds;
-    } else {
-      endMs = line.time.inMilliseconds;
+    // 外部播放器读取绝对时间，行和字都要加上同一份校准量。
+    Duration adjusted(Duration time) {
+      final value = time + offset;
+      return value.isNegative ? Duration.zero : value;
     }
 
+    final end = lineEndTime ?? line.time + (line.duration ?? Duration.zero);
     final List<Map<String, dynamic>> words;
     if (line.words.isNotEmpty) {
       // ⚠️ w.time 已是歌曲时间轴上的绝对时间（解析器已加上行起点+全局偏移，
@@ -117,11 +116,10 @@ class SuperLyricService {
       // 不能再叠加 line.time，否则逐字时间约翻倍，接收端整句演唱期间
       // 判定无激活字（全灰），直到行结束才兜底高亮。
       words = line.words.map((w) {
-        final start = w.time.inMilliseconds;
         return SuperLyricWordData(
           word: w.text,
-          startTime: Duration(milliseconds: start),
-          endTime: Duration(milliseconds: start + w.duration.inMilliseconds),
+          startTime: adjusted(w.time),
+          endTime: adjusted(w.time + w.duration),
         ).toMap();
       }).toList();
     } else {
@@ -143,8 +141,8 @@ class SuperLyricService {
         'artist': song.artist,
         'album': song.albumName ?? '',
         'lyricText': line.text,
-        'lyricStartTime': line.time.inMilliseconds,
-        'lyricEndTime': endMs,
+        'lyricStartTime': adjusted(line.time).inMilliseconds,
+        'lyricEndTime': adjusted(end).inMilliseconds,
         'secondaryText': line.romanization,
         'translationText': line.translation,
         'words': words,
