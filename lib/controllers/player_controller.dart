@@ -429,7 +429,14 @@ class PlayerController extends ChangeNotifier {
   /// 使得桌面歌词重新“自启动”，而不会因为临时关闭悬浮窗而永久关闭设置开关。
   bool _desktopLyricsUserDismissed = false;
 
-  Song? currentSong;
+  Song? _currentSong;
+  Song? get currentSong => _currentSong;
+  set currentSong(Song? song) {
+    if (identical(_currentSong, song)) return;
+    _currentSong = song;
+    _restoreLyricOffset();
+  }
+
   List<Song> queue = const [];
 
   /// 当前队列来自哪个歌单/专辑（用于重启后重建完整队列）。
@@ -447,6 +454,59 @@ class PlayerController extends ChangeNotifier {
   bool get hasPendingResumePosition => _resumePosition != null;
 
   List<LyricLine> lyrics = const [];
+  SharedPreferences? _lyricPreferences;
+  Duration _lyricOffset = Duration.zero;
+  Duration get lyricOffset => _lyricOffset;
+  bool get canCalibrateLyrics =>
+      _lyricPreferences != null && _lyricOffsetKey != null && lyrics.isNotEmpty;
+
+  /// 正值让歌词延后显示。只换算歌词时间，不改变音频或原始歌词。
+  Duration get lyricPosition {
+    final time = smoothPosition - _lyricOffset;
+    return time.isNegative ? Duration.zero : time;
+  }
+
+  Future<void> seekToLyric(Duration time) => seek(time + _lyricOffset);
+
+  String? get _lyricOffsetKey {
+    final song = currentSong;
+    if (song == null) return null;
+    final identity = switch (song.source) {
+      SongSource.kugou when song.hash.isNotEmpty =>
+        'hash:${song.hash.toLowerCase()}',
+      SongSource.netease when song.netEaseId != null => 'id:${song.netEaseId}',
+      _ => _songIdentity(song),
+    };
+    if (identity.isEmpty) return null;
+    return 'settings.lyric_offset_ms.${song.source.name}.$identity';
+  }
+
+  void _restoreLyricOffset() {
+    final key = _lyricOffsetKey;
+    final value = key == null ? null : _lyricPreferences?.getInt(key);
+    _lyricOffset = Duration(milliseconds: value ?? 0);
+  }
+
+  void previewLyricOffset(Duration offset) {
+    if (_lyricOffset == offset) return;
+    _lyricOffset = offset;
+    // 暂停时没有进度事件，也要立即刷新桌面歌词及逐字进度。
+    _lastDesktopLyricIndex = activeLyricIndex;
+    _lastSuperLyricIndex = -1;
+    _syncDesktopLyrics();
+    _syncDesktopKaraokeProgress();
+    notifyListeners();
+  }
+
+  Future<bool> saveLyricOffset() async {
+    final key = _lyricOffsetKey;
+    final prefs = _lyricPreferences;
+    if (key == null || prefs == null) return false;
+    return _lyricOffset == Duration.zero
+        ? prefs.remove(key)
+        : prefs.setInt(key, _lyricOffset.inMilliseconds);
+  }
+
   PlaybackMode playbackMode = PlaybackMode.playlistLoop;
   Duration position = Duration.zero;
 
@@ -630,9 +690,10 @@ class PlayerController extends ChangeNotifier {
     if (lyrics.isEmpty) {
       return -1;
     }
+    final time = lyricPosition;
     var index = 0;
     for (var i = 0; i < lyrics.length; i++) {
-      if (smoothPosition >= lyrics[i].time) {
+      if (time >= lyrics[i].time) {
         index = i;
       } else {
         break;
@@ -2686,6 +2747,7 @@ class PlayerController extends ChangeNotifier {
           song: currentSong!,
           line: line,
           lineEndTime: lineEndTime,
+          offset: _lyricOffset,
         ),
       );
     } else if (!isPlaying && _lastSuperLyricPlaying) {
@@ -2815,7 +2877,7 @@ class PlayerController extends ChangeNotifier {
     if (!_shouldShowDesktopLyrics || lyrics.isEmpty) return;
     final index = activeLyricIndex;
     final line = lyrics[index.clamp(0, lyrics.length - 1)];
-    final position = smoothPosition;
+    final position = lyricPosition;
     final lineDuration = line.duration ?? _estimatedLineDuration(index);
 
     if (line.words.isEmpty) {
@@ -3027,6 +3089,8 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _restoreSettings() async {
     final prefs = await SharedPreferences.getInstance();
+    _lyricPreferences = prefs;
+    _restoreLyricOffset();
     addListeningTimeEnabled =
         prefs.getBool(_listenTimeSettingKey) ?? addListeningTimeEnabled;
     keepScreenOnEnabled =
