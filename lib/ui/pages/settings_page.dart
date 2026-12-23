@@ -53,7 +53,10 @@ class SettingsPage extends StatelessWidget {
     return '标准';
   }
 
-  Future<void> _selectCarModeScale(BuildContext context, ThemeController theme) async {
+  Future<void> _selectCarModeScale(
+    BuildContext context,
+    ThemeController theme,
+  ) async {
     final scaleLabels = <double, String>{
       0.85: '0.85x（紧凑 / 较低 DPI）',
       1.0: '1.0x（标准）',
@@ -76,9 +79,9 @@ class SettingsPage extends StatelessWidget {
               children: [
                 Text(
                   '车机界面缩放',
-                  style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(
+                    sheetContext,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
                 for (final scale in ThemeController.carModeScaleOptions) ...[
@@ -105,7 +108,10 @@ class SettingsPage extends StatelessWidget {
     }
   }
 
-  Future<void> _selectFontScale(BuildContext context, ThemeController theme) async {
+  Future<void> _selectFontScale(
+    BuildContext context,
+    ThemeController theme,
+  ) async {
     final selected = await showModalBottomSheet<double>(
       context: context,
       showDragHandle: true,
@@ -121,9 +127,9 @@ class SettingsPage extends StatelessWidget {
               children: [
                 Text(
                   '字体大小',
-                  style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(
+                    sheetContext,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
                 for (final scale in ThemeController.fontScaleOptions) ...[
@@ -142,8 +148,8 @@ class SettingsPage extends StatelessWidget {
                       scale == 1.0
                           ? '默认大小'
                           : scale == 1.1
-                              ? '整体放大 10%'
-                              : '整体放大 20%',
+                          ? '整体放大 10%'
+                          : '整体放大 20%',
                     ),
                     onTap: () => Navigator.of(sheetContext).pop(scale),
                   ),
@@ -183,9 +189,9 @@ class SettingsPage extends StatelessWidget {
               children: [
                 Text(
                   '外观模式',
-                  style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                  style: Theme.of(
+                    sheetContext,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
                 for (final item in options) ...[
@@ -249,427 +255,474 @@ class SettingsPage extends StatelessWidget {
               return AdaptiveContentPadding(
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [
-                // Account section
-                _SectionHeader(title: '账号'),
-                const SizedBox(height: 8),
-                _SettingsCard(
                   children: [
-                    _SettingsTile(
-                      icon: Icons.sync_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '同步个人信息',
-                      subtitle: '刷新头像、昵称和歌单数据',
-                      loading: auth.isLoading,
-                      onTap:
-                          auth.isLoading ? null : () => auth.refreshProfile(),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.workspace_premium_rounded,
-                      iconColor: const Color(0xFFE8A33D),
-                      title: '我的 VIP',
-                      subtitle: auth.vipInfo?.hasActiveVip == true
-                          ? '${auth.vipInfo!.displayLabel}${auth.vipInfo!.primaryEndTime != null ? ' · ${auth.vipInfo!.primaryEndTime} 到期' : ''}'
-                          : 'VIP 状态与每日福利',
-                      onTap: () => _openVipInfo(context),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.card_giftcard_rounded,
-                      iconColor: const Color(0xFFE8A33D),
-                      title: '自动签到领取 VIP',
-                      subtitle: auth.vipClaim.lastMessage ?? '每日打开应用自动签到并升级概念版 VIP',
-                      value: auth.vipClaim.autoEnabled,
-                      onChanged: (enabled) => auth.vipClaim.setAutoEnabled(
-                        enabled,
-                        session: auth.session,
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.logout_rounded,
-                      iconColor: colorScheme.error,
-                      title: '退出登录',
-                      titleColor: colorScheme.error,
-                      onTap: auth.isLoading
-                          ? null
-                          : () => _confirmLogout(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // Playback section
-                _SectionHeader(title: '播放'),
-                const SizedBox(height: 8),
-                _SettingsCard(
-                  children: [
-                    _SettingsTile(
-                      icon: Icons.high_quality_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '默认音质',
-                      subtitle: player.audioQuality.label,
-                      onTap: () => _selectDefaultAudioQuality(context),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.auto_awesome_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '智能音质',
-                      subtitle: '播放失败时自动降级音质重试',
-                      value: player.smartQualityEnabled,
-                      onChanged: player.setSmartQualityEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.power_settings_new_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '开机自启播放',
-                      subtitle: '打开应用时自动加载并播放推荐歌单',
-                      value: player.autoPlayOnStartupEnabled,
-                      onChanged: player.setAutoPlayOnStartupEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.history_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '恢复上次播放列表',
-                      subtitle: '打开应用时自动加载并播放上一次播放的列表（与开机自启播放互斥）',
-                      value: player.resumeLastPlaylistOnStartupEnabled,
-                      onChanged: player.setResumeLastPlaylistOnStartupEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.bluetooth_audio_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '连接新音频设备自动播放',
-                      subtitle: '连接蓝牙或耳机时自动恢复播放',
-                      value: player.autoPlayOnDeviceConnected,
-                      onChanged: player.setAutoPlayOnDeviceConnected,
-                    ),
-                    if (player.isBluetoothLyricsSupported) ...[
-                      _SettingsDivider(),
-                      _SettingsSwitchTile(
-                        icon: Icons.directions_car_rounded,
-                        iconColor: colorScheme.primary,
-                        title: '车载蓝牙歌词',
-                        subtitle: '通过蓝牙媒体标题同步实时歌词，也支持车载歌词 App',
-                        value: player.bluetoothLyricsEnabled,
-                        onChanged: player.setBluetoothLyricsEnabled,
-                      ),
-                      if (player.bluetoothLyricsEnabled) ...[
-                        _SettingsDivider(),
-                        _SettingsSwitchTile(
-                          icon: Icons.watch_rounded,
+                    // Account section
+                    _SectionHeader(title: '账号'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.sync_rounded,
                           iconColor: colorScheme.primary,
-                          title: '蓝牙标题显示歌词',
-                          subtitle: '普通车机、手环需开启；关闭后媒体标题显示歌名',
-                          value: player.bluetoothLyricsTitleSyncEnabled,
-                          onChanged: player.setBluetoothLyricsTitleSyncEnabled,
+                          title: '同步个人信息',
+                          subtitle: '刷新头像、昵称和歌单数据',
+                          loading: auth.isLoading,
+                          onTap: auth.isLoading
+                              ? null
+                              : () => auth.refreshProfile(),
                         ),
-                      ],
-                    ],
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.volume_up_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '音量均衡',
-                      subtitle: '降低各首歌曲音量差异，自动控制音量',
-                      value: player.volumeNormalizationEnabled,
-                      onChanged: player.setVolumeNormalizationEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.graphic_eq_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '音效',
-                      subtitle: player.audioEffectsLabel,
-                      onTap: () => showAudioEffectsSheet(
-                        context: context,
-                        player: player,
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.bar_chart_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '播放统计',
-                      subtitle: '听歌时长、最常听歌手等',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlaybackStatsPage(player: player),
-                        ),
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.history_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '播放历史',
-                      subtitle: '最近播放的歌曲',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlaybackHistoryPage(
-                            api: api,
-                            auth: auth,
-                            player: player,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.block_rounded,
-                      title: '后台打断机制',
-                      subtitle: _audioInterruptionSummary(player),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => AudioInterruptionSettingsPage(
-                            player: player,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.bar_chart_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '增加听歌时长',
-                      subtitle: '每播放 30 分钟自动同步一次',
-                      value: player.addListeningTimeEnabled,
-                      onChanged: player.setAddListeningTimeEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.stay_current_portrait_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '播放页面保持屏幕常亮',
-                      subtitle: '开启后全屏播放页保持常亮，关闭后跟随系统自动休眠',
-                      value: player.keepScreenOnEnabled,
-                      onChanged: player.setKeepScreenOnEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.blur_on_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '歌词非高亮行高斯模糊',
-                      subtitle: '全屏歌词非当前行呈现景深模糊效果（默认关闭，若卡顿建议关闭）',
-                      value: player.lyricBlurEnabled,
-                      onChanged: player.setLyricBlurEnabled,
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.sports_esports_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '播放页音乐游戏',
-                      subtitle: '在播放页右下角显示节奏小游戏入口（关闭后可防误触）',
-                      value: player.playerGameEnabled,
-                      onChanged: player.setPlayerGameEnabled,
-                    ),
-                    if (player.isDesktopLyricsSupported) ...[
-                      _SettingsDivider(),
-                      _SettingsSwitchTile(
-                        icon: Icons.lyrics_rounded,
-                        iconColor: colorScheme.primary,
-                        title: '桌面歌词',
-                        subtitle: '在其他应用上方显示歌词悬浮窗',
-                        value: player.desktopLyricsEnabled,
-                        onChanged: (value) async {
-                          await player.setDesktopLyricsEnabled(value);
-                          if (!player.desktopLyricsEnabled && value) {
-                            Toast.error('需要悬浮窗权限才能使用桌面歌词');
-                          }
-                        },
-                      ),
-                      if (player.desktopLyricsEnabled) ...[
                         _SettingsDivider(),
                         _SettingsTile(
-                          icon: Icons.tune_rounded,
+                          icon: Icons.workspace_premium_rounded,
+                          iconColor: const Color(0xFFE8A33D),
+                          title: '我的 VIP',
+                          subtitle: auth.vipInfo?.hasActiveVip == true
+                              ? '${auth.vipInfo!.displayLabel}${auth.vipInfo!.primaryEndTime != null ? ' · ${auth.vipInfo!.primaryEndTime} 到期' : ''}'
+                              : 'VIP 状态与每日福利',
+                          onTap: () => _openVipInfo(context),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.card_giftcard_rounded,
+                          iconColor: const Color(0xFFE8A33D),
+                          title: '自动签到领取 VIP',
+                          subtitle:
+                              auth.vipClaim.lastMessage ??
+                              '每日打开应用自动签到并升级概念版 VIP',
+                          value: auth.vipClaim.autoEnabled,
+                          onChanged: (enabled) => auth.vipClaim.setAutoEnabled(
+                            enabled,
+                            session: auth.session,
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.logout_rounded,
+                          iconColor: colorScheme.error,
+                          title: '退出登录',
+                          titleColor: colorScheme.error,
+                          onTap: auth.isLoading
+                              ? null
+                              : () => _confirmLogout(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    // Playback section
+                    _SectionHeader(title: '播放'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.high_quality_rounded,
                           iconColor: colorScheme.primary,
-                          title: '歌词设置',
-                          subtitle: '透明度、颜色、锁定位置等',
+                          title: '默认音质',
+                          subtitle: player.audioQuality.label,
+                          onTap: () => _selectDefaultAudioQuality(context),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.download_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '下载音质',
+                          subtitle: player.downloadQuality.label,
+                          onTap: () async {
+                            final selected = await showAudioQualitySheet(
+                              context: context,
+                              selected: player.downloadQuality,
+                              title: '下载音质',
+                              subtitle: '仅影响之后的下载任务',
+                            );
+                            if (selected != null) {
+                              await player.setDownloadQuality(selected);
+                            }
+                          },
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.network_check_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '自适应音质',
+                          subtitle: '移动网络或蓝牙播放时，无损自动调整至 320K',
+                          value: player.adaptiveQualityEnabled,
+                          onChanged: player.setAdaptiveQualityEnabled,
+                        ),
+                        if (player.adaptiveQualityEnabled) ...[
+                          _SettingsDivider(),
+                          _SettingsSwitchTile(
+                            icon: Icons.bluetooth_audio_rounded,
+                            iconColor: colorScheme.primary,
+                            title: '蓝牙允许无损',
+                            subtitle: '移动网络仍会自动降档',
+                            value: player.allowLosslessOnBluetooth,
+                            onChanged: player.setAllowLosslessOnBluetooth,
+                          ),
+                        ],
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.auto_awesome_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '智能音质',
+                          subtitle: '播放失败时自动降级音质重试',
+                          value: player.smartQualityEnabled,
+                          onChanged: player.setSmartQualityEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.power_settings_new_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '开机自启播放',
+                          subtitle: '打开应用时自动加载并播放推荐歌单',
+                          value: player.autoPlayOnStartupEnabled,
+                          onChanged: player.setAutoPlayOnStartupEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.history_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '恢复上次播放列表',
+                          subtitle: '打开应用时自动加载并播放上一次播放的列表（与开机自启播放互斥）',
+                          value: player.resumeLastPlaylistOnStartupEnabled,
+                          onChanged:
+                              player.setResumeLastPlaylistOnStartupEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.bluetooth_audio_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '连接新音频设备自动播放',
+                          subtitle: '连接蓝牙或耳机时自动恢复播放',
+                          value: player.autoPlayOnDeviceConnected,
+                          onChanged: player.setAutoPlayOnDeviceConnected,
+                        ),
+                        if (player.isBluetoothLyricsSupported) ...[
+                          _SettingsDivider(),
+                          _SettingsSwitchTile(
+                            icon: Icons.directions_car_rounded,
+                            iconColor: colorScheme.primary,
+                            title: '车载蓝牙歌词',
+                            subtitle: '通过蓝牙媒体标题同步实时歌词，也支持车载歌词 App',
+                            value: player.bluetoothLyricsEnabled,
+                            onChanged: player.setBluetoothLyricsEnabled,
+                          ),
+                          if (player.bluetoothLyricsEnabled) ...[
+                            _SettingsDivider(),
+                            _SettingsSwitchTile(
+                              icon: Icons.watch_rounded,
+                              iconColor: colorScheme.primary,
+                              title: '蓝牙标题显示歌词',
+                              subtitle: '普通车机、手环需开启；关闭后媒体标题显示歌名',
+                              value: player.bluetoothLyricsTitleSyncEnabled,
+                              onChanged:
+                                  player.setBluetoothLyricsTitleSyncEnabled,
+                            ),
+                          ],
+                        ],
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.volume_up_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '音量均衡',
+                          subtitle: '降低各首歌曲音量差异，自动控制音量',
+                          value: player.volumeNormalizationEnabled,
+                          onChanged: player.setVolumeNormalizationEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.graphic_eq_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '音效',
+                          subtitle: player.audioEffectsLabel,
+                          onTap: () => showAudioEffectsSheet(
+                            context: context,
+                            player: player,
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.bar_chart_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '播放统计',
+                          subtitle: '听歌时长、最常听歌手等',
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => DesktopLyricsSettingsPage(player: player),
+                              builder: (_) => PlaybackStatsPage(player: player),
+                            ),
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.history_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '播放历史',
+                          subtitle: '最近播放的歌曲',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => PlaybackHistoryPage(
+                                api: api,
+                                auth: auth,
+                                player: player,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.block_rounded,
+                          title: '后台打断机制',
+                          subtitle: _audioInterruptionSummary(player),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  AudioInterruptionSettingsPage(player: player),
+                            ),
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.bar_chart_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '增加听歌时长',
+                          subtitle: '每播放 30 分钟自动同步一次',
+                          value: player.addListeningTimeEnabled,
+                          onChanged: player.setAddListeningTimeEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.stay_current_portrait_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '播放页面保持屏幕常亮',
+                          subtitle: '开启后全屏播放页保持常亮，关闭后跟随系统自动休眠',
+                          value: player.keepScreenOnEnabled,
+                          onChanged: player.setKeepScreenOnEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.blur_on_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '歌词非高亮行高斯模糊',
+                          subtitle: '全屏歌词非当前行呈现景深模糊效果（默认关闭，若卡顿建议关闭）',
+                          value: player.lyricBlurEnabled,
+                          onChanged: player.setLyricBlurEnabled,
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.sports_esports_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '播放页音乐游戏',
+                          subtitle: '在播放页右下角显示节奏小游戏入口（关闭后可防误触）',
+                          value: player.playerGameEnabled,
+                          onChanged: player.setPlayerGameEnabled,
+                        ),
+                        if (player.isDesktopLyricsSupported) ...[
+                          _SettingsDivider(),
+                          _SettingsSwitchTile(
+                            icon: Icons.lyrics_rounded,
+                            iconColor: colorScheme.primary,
+                            title: '桌面歌词',
+                            subtitle: '在其他应用上方显示歌词悬浮窗',
+                            value: player.desktopLyricsEnabled,
+                            onChanged: (value) async {
+                              await player.setDesktopLyricsEnabled(value);
+                              if (!player.desktopLyricsEnabled && value) {
+                                Toast.error('需要悬浮窗权限才能使用桌面歌词');
+                              }
+                            },
+                          ),
+                          if (player.desktopLyricsEnabled) ...[
+                            _SettingsDivider(),
+                            _SettingsTile(
+                              icon: Icons.tune_rounded,
+                              iconColor: colorScheme.primary,
+                              title: '歌词设置',
+                              subtitle: '透明度、颜色、锁定位置等',
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      DesktopLyricsSettingsPage(player: player),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    // Network section
+                    _SectionHeader(title: '网络'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.dns_rounded,
+                          iconColor: colorScheme.primary,
+                          title: 'API 服务器地址',
+                          subtitle: AppConfig.hasCustomBaseUrl
+                              ? AppConfig.customBaseUrl
+                              : '默认：${AppConfig.defaultApiBaseUrl}',
+                          onTap: () => _editApiBaseUrl(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    // Cache section
+                    _SectionHeader(title: '缓存'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.storage_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '缓存管理',
+                          subtitle: '查看和清理缓存',
+                          onTap: () => _showCacheManagement(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    // Personalization section
+                    _SectionHeader(title: '个性化'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.palette_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '皮肤与背景',
+                          subtitle: '配色方案与自定义全局背景图',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => PersonalizationSettingsPage(
+                                themeController: theme,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.dark_mode_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '外观模式',
+                          subtitle: theme.themeModeLabel,
+                          onTap: () => _selectThemeMode(context, theme),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.text_fields_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '字体大小',
+                          subtitle: _fontScaleLabel(theme.fontScale),
+                          onTap: () => _selectFontScale(context, theme),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.screen_rotation_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '横屏模式',
+                          subtitle: '允许手机横屏时自动旋转（平板默认开启）',
+                          value: theme.landscapeEnabled,
+                          onChanged: (value) {
+                            theme.setLandscapeEnabled(
+                              value,
+                              AdaptiveLayout.isTablet(context),
+                            );
+                          },
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.directions_car_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '车机模式',
+                          subtitle: '横屏时使用左侧播放面板布局并放大文字',
+                          value: theme.carModeEnabled,
+                          onChanged: (value) => theme.setCarModeEnabled(value),
+                        ),
+                        if (theme.carModeEnabled) ...[
+                          _SettingsDivider(),
+                          _SettingsTile(
+                            icon: Icons.aspect_ratio_rounded,
+                            iconColor: colorScheme.primary,
+                            title: '车机界面缩放',
+                            subtitle: '${theme.carModeScale}x',
+                            onTap: () => _selectCarModeScale(context, theme),
+                          ),
+                        ],
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.blur_linear_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '液态玻璃动效',
+                          subtitle: '全屏流体极光与悬浮磨砂质感（若翻动歌词或界面掉帧建议关闭）',
+                          value: theme.liquidGlassEnabled,
+                          onChanged: (value) =>
+                              theme.setLiquidGlassEnabled(value),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsSwitchTile(
+                          icon: Icons.favorite_border_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '迷你播放器显示「我喜欢」',
+                          subtitle: '适用于主界面底栏和各页面的悬浮播放器',
+                          value: theme.miniPlayerFavoriteVisible,
+                          onChanged: theme.setMiniPlayerFavoriteVisible,
+                        ),
+                        _SettingsDivider(),
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              SearchUiSettings.instance.showHotSearch,
+                          builder: (context, showHotSearch, _) {
+                            return _SettingsSwitchTile(
+                              icon: Icons.local_fire_department_rounded,
+                              iconColor: colorScheme.primary,
+                              title: '搜索页显示热搜',
+                              subtitle: '关闭后搜索页保持干净，仅显示搜索历史',
+                              value: showHotSearch,
+                              onChanged: (value) => SearchUiSettings.instance
+                                  .setShowHotSearch(value),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    // App section
+                    _SectionHeader(title: '应用'),
+                    const SizedBox(height: 8),
+                    _SettingsCard(
+                      children: [
+                        _SettingsTile(
+                          icon: Icons.receipt_long_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '运行日志与诊断',
+                          subtitle: '查看实时日志、排查异常及导出日志文件',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const LogViewerPage(),
+                            ),
+                          ),
+                        ),
+                        _SettingsDivider(),
+                        _SettingsTile(
+                          icon: Icons.info_outline_rounded,
+                          iconColor: colorScheme.primary,
+                          title: '关于',
+                          subtitle: AppUpdateService.isSupportedPlatform
+                              ? '版本、更新日志与检查更新'
+                              : '版本与更新日志',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const AboutPage(),
                             ),
                           ),
                         ),
                       ],
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // Network section
-                _SectionHeader(title: '网络'),
-                const SizedBox(height: 8),
-                _SettingsCard(
-                  children: [
-                    _SettingsTile(
-                      icon: Icons.dns_rounded,
-                      iconColor: colorScheme.primary,
-                      title: 'API 服务器地址',
-                      subtitle: AppConfig.hasCustomBaseUrl
-                          ? AppConfig.customBaseUrl
-                          : '默认：${AppConfig.defaultApiBaseUrl}',
-                      onTap: () => _editApiBaseUrl(context),
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
-                // Cache section
-                _SectionHeader(title: '缓存'),
-                const SizedBox(height: 8),
-                _SettingsCard(
-                  children: [
-                    _SettingsTile(
-                      icon: Icons.storage_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '缓存管理',
-                      subtitle: '查看和清理缓存',
-                      onTap: () => _showCacheManagement(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // Personalization section
-                _SectionHeader(title: '个性化'),
-                const SizedBox(height: 8),
-                _SettingsCard(
-                  children: [
-                    _SettingsTile(
-                      icon: Icons.palette_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '皮肤与背景',
-                      subtitle: '配色方案与自定义全局背景图',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PersonalizationSettingsPage(
-                            themeController: theme,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.dark_mode_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '外观模式',
-                      subtitle: theme.themeModeLabel,
-                      onTap: () => _selectThemeMode(context, theme),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.text_fields_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '字体大小',
-                      subtitle: _fontScaleLabel(theme.fontScale),
-                      onTap: () => _selectFontScale(context, theme),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.screen_rotation_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '横屏模式',
-                      subtitle: '允许手机横屏时自动旋转（平板默认开启）',
-                      value: theme.landscapeEnabled,
-                      onChanged: (value) {
-                        theme.setLandscapeEnabled(value, AdaptiveLayout.isTablet(context));
-                      },
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.directions_car_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '车机模式',
-                      subtitle: '横屏时使用左侧播放面板布局并放大文字',
-                      value: theme.carModeEnabled,
-                      onChanged: (value) => theme.setCarModeEnabled(value),
-                    ),
-                    if (theme.carModeEnabled) ...[
-                      _SettingsDivider(),
-                      _SettingsTile(
-                        icon: Icons.aspect_ratio_rounded,
-                        iconColor: colorScheme.primary,
-                        title: '车机界面缩放',
-                        subtitle: '${theme.carModeScale}x',
-                        onTap: () => _selectCarModeScale(context, theme),
-                      ),
-                    ],
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.blur_linear_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '液态玻璃动效',
-                      subtitle: '全屏流体极光与悬浮磨砂质感（若翻动歌词或界面掉帧建议关闭）',
-                      value: theme.liquidGlassEnabled,
-                      onChanged: (value) => theme.setLiquidGlassEnabled(value),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsSwitchTile(
-                      icon: Icons.favorite_border_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '迷你播放器显示「我喜欢」',
-                      subtitle: '适用于主界面底栏和各页面的悬浮播放器',
-                      value: theme.miniPlayerFavoriteVisible,
-                      onChanged: theme.setMiniPlayerFavoriteVisible,
-                    ),
-                    _SettingsDivider(),
-                    ValueListenableBuilder<bool>(
-                      valueListenable:
-                          SearchUiSettings.instance.showHotSearch,
-                      builder: (context, showHotSearch, _) {
-                        return _SettingsSwitchTile(
-                          icon: Icons.local_fire_department_rounded,
-                          iconColor: colorScheme.primary,
-                          title: '搜索页显示热搜',
-                          subtitle: '关闭后搜索页保持干净，仅显示搜索历史',
-                          value: showHotSearch,
-                          onChanged: (value) => SearchUiSettings.instance
-                              .setShowHotSearch(value),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // App section
-                _SectionHeader(title: '应用'),
-                const SizedBox(height: 8),
-                _SettingsCard(
-                  children: [
-                    _SettingsTile(
-                      icon: Icons.receipt_long_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '运行日志与诊断',
-                      subtitle: '查看实时日志、排查异常及导出日志文件',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const LogViewerPage(),
-                        ),
-                      ),
-                    ),
-                    _SettingsDivider(),
-                    _SettingsTile(
-                      icon: Icons.info_outline_rounded,
-                      iconColor: colorScheme.primary,
-                      title: '关于',
-                      subtitle: AppUpdateService.isSupportedPlatform
-                          ? '版本、更新日志与检查更新'
-                          : '版本与更新日志',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const AboutPage(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            );
-          },
+              );
+            },
+          ),
         ),
-      ),
       ),
     );
   }
@@ -708,10 +761,7 @@ class SettingsPage extends StatelessWidget {
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (sheetContext) {
-        return _CacheManagementSheet(
-          cache: cache,
-          downloads: downloads,
-        );
+        return _CacheManagementSheet(cache: cache, downloads: downloads);
       },
     );
   }
@@ -765,7 +815,9 @@ class SettingsPage extends StatelessWidget {
                 onPressed: () => Navigator.of(dialogContext).pop(''),
                 child: Text(
                   '恢复默认',
-                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error),
+                  style: TextStyle(
+                    color: Theme.of(dialogContext).colorScheme.error,
+                  ),
                 ),
               ),
             FilledButton(
@@ -894,7 +946,11 @@ class _SettingsTile extends StatelessWidget {
                         color: colorScheme.primary,
                       ),
                     )
-                  : Icon(icon, size: 22, color: iconColor ?? colorScheme.primary),
+                  : Icon(
+                      icon,
+                      size: 22,
+                      color: iconColor ?? colorScheme.primary,
+                    ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -959,7 +1015,11 @@ class _SettingsSwitchTile extends StatelessWidget {
         children: [
           SizedBox(
             width: 32,
-            child: Icon(icon, size: 22, color: iconColor ?? colorScheme.primary),
+            child: Icon(
+              icon,
+              size: 22,
+              color: iconColor ?? colorScheme.primary,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -968,9 +1028,9 @@ class _SettingsSwitchTile extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
@@ -1020,6 +1080,7 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
   String? _downloadDirPath;
   String? _customDownloadDir;
   bool _clearing = false;
+  bool _loaded = false;
 
   @override
   void initState() {
@@ -1049,6 +1110,7 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
     }
     if (mounted) {
       setState(() {
+        _loaded = true;
         _dataCacheSize = dataCache;
         _downloadSize = download;
         _playCacheSize = playCache;
@@ -1059,7 +1121,7 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
   }
 
   String _formatSize(int? bytes) {
-    if (bytes == null) return '计算中…';
+    if (bytes == null) return _loaded ? '暂时无法读取' : '计算中…';
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) {
       return '${(bytes / 1024).toStringAsFixed(1)} KB';
@@ -1070,8 +1132,8 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
-  String _formatLimit(int? bytes) {
-    if (bytes == null) return '300 MB';
+  String _formatLimit(int bytes) {
+    if (bytes == 0) return '关闭';
     if (bytes < 0) return '无限制';
     if (bytes < 1024 * 1024 * 1024) {
       return '${(bytes / (1024 * 1024)).round()} MB';
@@ -1079,72 +1141,119 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
     return '${(bytes / (1024 * 1024 * 1024)).round()} GB';
   }
 
-  Future<void> _selectCacheLimit(BuildContext context) async {
-    final downloads = widget.downloads;
-    if (downloads == null) return;
-
-    final currentLimit = downloads.playCacheLimit;
-    final options = [
-      (label: '100 MB', value: 100 * 1024 * 1024),
-      (label: '300 MB', value: 300 * 1024 * 1024),
-      (label: '500 MB', value: 500 * 1024 * 1024),
-      (label: '1 GB', value: 1024 * 1024 * 1024),
-      (label: '2 GB', value: 2 * 1024 * 1024 * 1024),
-      (label: '5 GB', value: 5 * 1024 * 1024 * 1024),
-      (label: '无限制', value: -1),
-    ];
-
+  Future<void> _selectCacheLimit({required bool lossless}) async {
+    final downloads = widget.downloads!;
+    final currentLimit = lossless
+        ? downloads.playLosslessCacheLimit
+        : downloads.playCacheLimit;
+    const mb = 1024 * 1024;
     final selected = await showDialog<int>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('设置播放缓存上限'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: options.map((opt) {
-                return RadioListTile<int>(
-                  title: Text(opt.label),
-                  value: opt.value,
-                  // ignore: deprecated_member_use
-                  groupValue: currentLimit,
-                  // ignore: deprecated_member_use
-                  onChanged: (val) {
-                    Navigator.of(dialogContext).pop(val);
-                  },
-                );
-              }).toList(),
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(lossless ? '设置无损缓存上限' : '设置有损缓存上限'),
+        children: [
+          for (final value in [
+            0,
+            100 * mb,
+            300 * mb,
+            500 * mb,
+            800 * mb,
+            1024 * mb,
+            2048 * mb,
+            5120 * mb,
+            -1,
+          ])
+            ListTile(
+              leading: Icon(
+                currentLimit == value
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+              ),
+              title: Text(_formatLimit(value)),
+              onTap: () => Navigator.pop(dialogContext, value),
             ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-          ],
-        );
-      },
+        ],
+      ),
     );
-
-    if (selected != null && mounted) {
-      setState(() => _clearing = true);
-      try {
+    if (!mounted || selected == null || currentLimit == selected) return;
+    setState(() => _clearing = true);
+    try {
+      if (lossless) {
+        await downloads.setPlayLosslessCacheLimit(selected);
+      } else {
         await downloads.setPlayCacheLimit(selected);
-        await _loadSizes();
-        Toast.success('已修改缓存上限');
-      } catch (_) {
-        Toast.error('修改失败');
       }
-      if (mounted) {
-        setState(() => _clearing = false);
+      await _loadSizes();
+      if (mounted) Toast.success('已修改缓存上限');
+    } catch (_) {
+      if (mounted) Toast.error('修改缓存上限失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _changeDirectory({bool reset = false}) async {
+    try {
+      final path = reset ? null : await FilePicker.getDirectoryPath();
+      if (!mounted || (!reset && (path == null || path.isEmpty))) return;
+      setState(() => _clearing = true);
+      final downloads = widget.downloads!;
+      await downloads.setCustomDownloadDir(path);
+      if (!mounted) return;
+      await _loadSizes();
+      if (!mounted) return;
+      if (downloads.partialScan) {
+        Toast.info('下载目录已更改，部分文件无法读取，请检查权限');
+      } else {
+        Toast.success(reset ? '已恢复默认下载目录' : '已更改下载目录');
       }
+    } catch (_) {
+      if (mounted) Toast.error('无法更改下载目录，请检查访问权限');
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _selectFileName() async {
+    final downloads = widget.downloads!;
+    final selected = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('下载文件名格式'),
+        children: [
+          for (final titleFirst in [false, true])
+            ListTile(
+              leading: Icon(
+                downloads.downloadTitleFirst == titleFirst
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+              ),
+              title: Text(titleFirst ? '歌曲名 - 歌手' : '歌手 - 歌曲名'),
+              subtitle: Text(
+                titleFirst ? '晴天-周杰伦[高品]-123.mp3' : '周杰伦-晴天[高品]-123.mp3',
+              ),
+              onTap: () => Navigator.pop(dialogContext, titleFirst),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    try {
+      await downloads.setDownloadTitleFirst(selected);
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) Toast.error('无法保存下载文件名格式');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1152,9 +1261,9 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
           children: [
             Text(
               '缓存管理',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 16),
             _CacheItem(
@@ -1192,73 +1301,62 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
               onClear: null, // 下载文件用户主动管理，不提供一键清理
             ),
             if (widget.downloads != null)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                title: const Text('下载文件名格式'),
+                subtitle: Text(
+                  widget.downloads!.downloadTitleFirst
+                      ? '歌曲名 - 歌手，仅影响新下载'
+                      : '歌手 - 歌曲名，仅影响新下载',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: _clearing ? null : _selectFileName,
+              ),
+            if (widget.downloads != null)
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                 title: const Text('同时保存 LRC 歌词'),
                 subtitle: const Text('下载时保留独立歌词文件；内嵌失败时会自动保存'),
                 value: widget.downloads!.saveLyricsFile,
                 onChanged: (enabled) async {
-                  await widget.downloads!.setSaveLyricsFile(enabled);
-                  if (mounted) setState(() {});
+                  try {
+                    await widget.downloads!.setSaveLyricsFile(enabled);
+                    if (mounted) setState(() {});
+                  } catch (_) {
+                    if (mounted) Toast.error('无法保存歌词设置');
+                  }
                 },
               ),
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(12),
+            if (widget.downloads != null)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                title: const Text('下载存储目录'),
+                subtitle: Text(
+                  _downloadDirPath ?? (_loaded ? '暂时无法读取，请检查权限' : '正在获取路径…'),
+                ),
+                trailing: TextButton(
+                  onPressed: _clearing ? null : () => _changeDirectory(),
+                  child: const Text('更改目录'),
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.folder_outlined, size: 20, color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Text(
-                        '下载存储目录',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const Spacer(),
-                      if (_customDownloadDir != null)
-                        TextButton(
-                          onPressed: () async {
-                            await widget.downloads?.setCustomDownloadDir(null);
-                            await _loadSizes();
-                            Toast.success('已恢复默认下载目录');
-                          },
-                          child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
-                        ),
-                      TextButton(
-                        onPressed: () async {
-                          final selected = await FilePicker.getDirectoryPath();
-                          if (selected != null && selected.isNotEmpty) {
-                            await widget.downloads?.setCustomDownloadDir(selected);
-                            await _loadSizes();
-                            Toast.success('已更改下载目录');
-                          }
-                        },
-                        child: const Text('更改目录', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _downloadDirPath ?? '正在获取路径…',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+            if (_customDownloadDir != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _clearing
+                      ? null
+                      : () => _changeDirectory(reset: true),
+                  child: const Text('恢复默认'),
+                ),
               ),
-            ),
             const SizedBox(height: 10),
             _CacheItem(
               icon: Icons.cached_rounded,
               title: '播放缓存',
               size: _formatSize(_playCacheSize),
-              onClear: widget.downloads != null &&
+              onClear:
+                  widget.downloads != null &&
                       _playCacheSize != null &&
                       _playCacheSize! > 0
                   ? () async {
@@ -1281,42 +1379,26 @@ class _CacheManagementSheetState extends State<_CacheManagementSheet> {
                   : null,
             ),
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.rule_rounded, size: 22, color: Theme.of(context).colorScheme.primary),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '播放缓存上限',
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          _formatLimit(widget.downloads?.playCacheLimit),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+            if (widget.downloads != null)
+              for (final lossless in [false, true])
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                  leading: const Icon(Icons.rule_rounded),
+                  title: Text(lossless ? '无损缓存上限' : '有损缓存上限'),
+                  subtitle: Text(
+                    _formatLimit(
+                      lossless
+                          ? widget.downloads!.playLosslessCacheLimit
+                          : widget.downloads!.playCacheLimit,
                     ),
                   ),
-                  TextButton(
-                    onPressed: () => _selectCacheLimit(context),
+                  trailing: TextButton(
+                    onPressed: _clearing
+                        ? null
+                        : () => _selectCacheLimit(lossless: lossless),
                     child: const Text('修改'),
                   ),
-                ],
-              ),
-            ),
+                ),
             const SizedBox(height: 20),
             if (_clearing) const Center(child: CircularProgressIndicator()),
           ],
@@ -1359,9 +1441,9 @@ class _CacheItem extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 Text(
                   size,
@@ -1375,10 +1457,7 @@ class _CacheItem extends StatelessWidget {
           if (onClear != null)
             TextButton(
               onPressed: onClear,
-              child: Text(
-                '清理',
-                style: TextStyle(color: colorScheme.error),
-              ),
+              child: Text('清理', style: TextStyle(color: colorScheme.error)),
             ),
         ],
       ),

@@ -135,6 +135,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
           : null,
     );
     _auth.addListener(_refreshSystemMediaControls);
+    _auth.addListener(_syncAccount);
     _player.addListener(_refreshSystemMediaControls);
   }
 
@@ -335,6 +336,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _auth.removeListener(_syncAccount);
     _auth.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_showPlaybackFeedback);
@@ -350,12 +352,26 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  int _sessionGeneration = 0;
+  void _syncAccount() {
+    if (_sessionGeneration == _client.sessionGeneration) return;
+    _sessionGeneration = _client.sessionGeneration;
+    _player.invalidateAccountRequests();
+  }
+
+  Future<void> _refreshAudioAccess() async {
+    if (await _localMusic.refreshPermission() && mounted) {
+      await _downloads.rescanDownloads();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.resumed:
         _player.setAppForeground(true);
+        unawaited(_refreshAudioAccess());
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
           unawaited(widget.audioHandler.showStartupNotification());

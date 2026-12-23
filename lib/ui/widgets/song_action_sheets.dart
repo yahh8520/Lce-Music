@@ -391,7 +391,7 @@ Future<PlaylistSummary?> _pickPlaylist(
   );
 }
 
-/// 批量加入现有下载队列，沿用播放器音质并反馈实际入队结果。
+/// 按独立下载音质批量入队，分开反馈取消、跳过与失败数量。
 Future<bool> queueSongDownloadsWithFeedback({
   required PlayerController player,
   required List<Song> songs,
@@ -403,19 +403,22 @@ Future<bool> queueSongDownloadsWithFeedback({
   }
   if (songs.isEmpty) return false;
   try {
-    final result = await downloads.enqueueBatch(songs, player.audioQuality);
-    final parts = [
-      '已加入下载队列 ${result.enqueued} 首',
+    final result = await downloads.enqueueBatch(songs, player.downloadQuality);
+    final message = [
+      if (result.enqueued > 0) '已加入下载队列 ${result.enqueued} 首',
       if (result.skipped > 0) '跳过 ${result.skipped} 首（已下载或下载中）',
-      if (result.failed > 0) '失败 ${result.failed} 首',
-    ];
-    final message = parts.join('，');
-    if (result.failed > 0) {
+      if (result.cancelled > 0) '已取消 ${result.cancelled} 首',
+      if (result.failed > 0) '入队失败 ${result.failed} 首',
+    ].join('，');
+    if (result.failed > 0 && result.enqueued == 0) {
       Toast.error(message);
-      return false;
+    } else if (result.enqueued == result.total) {
+      Toast.success(message);
+    } else {
+      Toast.info(message);
     }
-    Toast.success(message);
-    return true;
+    // 失败和取消的任务仍需保留选择，便于用户再次操作。
+    return result.failed == 0 && result.cancelled == 0;
   } catch (_) {
     Toast.error('加入下载队列失败');
     return false;

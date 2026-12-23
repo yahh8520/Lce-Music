@@ -80,6 +80,7 @@ void main() {
     'kgka_music_hl/super_lyric',
     'kgka_music_hl/bluetooth_lyrics',
     'kgka_music_hl/desktop_lyrics',
+    'plugins.flutter.io/path_provider',
   ];
   final songs = List.generate(550, (index) {
     final label = index.toString().padLeft(3, '0');

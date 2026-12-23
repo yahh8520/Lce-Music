@@ -10,6 +10,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -33,6 +35,8 @@ import com.hchen.superlyricapi.SuperLyricHelper
 import com.hchen.superlyricapi.SuperLyricData
 import com.hchen.superlyricapi.SuperLyricLine
 import com.hchen.superlyricapi.SuperLyricWord
+import java.security.MessageDigest
+import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
 
 class MainActivity : AudioServiceActivity() {
@@ -91,6 +95,50 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // 摘要计算和磁盘读取都在后台队列执行。只向 Dart 返回 32 字节的结果。
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "lce_music/network").setMethodCallHandler { call, result ->
+            if (call.method != "mobile") {
+                result.notImplemented()
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                result.success(false)
+            } else {
+                val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+                result.success(caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true)
+            }
+        }
+        MethodChannel(
+            messenger,
+            "kgka_music_hl/download_digest",
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "sha256") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val path = call.arguments as? String
+            if (path.isNullOrBlank()) {
+                result.error("invalid_path", "Missing audio path", null)
+                return@setMethodCallHandler
+            }
+            try {
+                val sha256 = MessageDigest.getInstance("SHA-256")
+                File(path).inputStream().use { input ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        sha256.update(buffer, 0, count)
+                    }
+                }
+                result.success(sha256.digest())
+            } catch (error: Exception) {
+                result.error("digest_failed", error.javaClass.simpleName, null)
+            }
+        }
 
         deepLinkChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
