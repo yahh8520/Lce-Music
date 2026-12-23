@@ -37,6 +37,8 @@ import com.hchen.superlyricapi.SuperLyricLine
 import com.hchen.superlyricapi.SuperLyricWord
 import java.security.MessageDigest
 import io.flutter.plugin.common.StandardMethodCodec
+import com.hoilai.mm.music.widget.BaseMusicWidgetProvider
+import com.hoilai.mm.music.widget.WidgetStateStore
 import java.io.File
 
 class MainActivity : AudioServiceActivity() {
@@ -53,6 +55,7 @@ class MainActivity : AudioServiceActivity() {
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var dynamicsProcessingSessionId: Int? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var widgetChannel: MethodChannel? = null
     private var deepLinkChannel: MethodChannel? = null
     private var initialDeepLink: String? = null
 
@@ -139,6 +142,28 @@ class MainActivity : AudioServiceActivity() {
                 result.error("digest_failed", error.javaClass.simpleName, null)
             }
         }
+
+        // 桌面小部件状态同步：Flutter 推送当前歌曲/播放态/封面/收藏。
+        widgetChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "kgka_music_hl/widget"
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "update" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args != null) {
+                            WidgetStateStore.save(this@MainActivity, args)
+                            result.success(BaseMusicWidgetProvider.updateAll(this@MainActivity))
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
 
         deepLinkChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import '../../services/app_events.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -73,6 +74,8 @@ class _AppShellState extends State<AppShell>
       duration: const Duration(milliseconds: 300),
     );
     _scheduleNotificationPermissionCheck();
+    AppEvents.openPlayerRequest.addListener(_consumeOpenPlayer);
+    _consumeOpenPlayer();
   }
 
   @override
@@ -128,8 +131,17 @@ class _AppShellState extends State<AppShell>
 
   @override
   void dispose() {
+    AppEvents.openPlayerRequest.removeListener(_consumeOpenPlayer);
     _playerController.dispose();
     super.dispose();
+  }
+
+  void _consumeOpenPlayer() {
+    if (!AppEvents.consumePendingOpenPlayer()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_playerVisible) _openPlayer();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _openPlayer() {

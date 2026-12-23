@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'app_events.dart';
 import '../controllers/player_controller.dart';
 import '../services/music_api.dart';
 
@@ -57,7 +58,9 @@ class DeepLinkService {
       final actionHost = uri.host.toLowerCase();
       final params = uri.queryParameters;
 
-      if (actionHost == 'play') {
+      if (actionHost == 'player') {
+        AppEvents.requestOpenPlayer();
+      } else if (actionHost == 'play') {
         final query = params['keyword'] ?? params['song'] ?? params['q'] ?? params['title'];
         if (query != null && query.trim().isNotEmpty) {
           final songs = await api.searchSongs(query.trim(), pageSize: 10);
