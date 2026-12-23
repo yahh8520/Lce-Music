@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HandshakeException;
 
@@ -16,16 +17,60 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  ApiClient({http.Client? client}) : _client = client ?? http.Client();
+  ApiClient({
+    http.Client? client,
+    this.requestTimeout = const Duration(seconds: 15),
+  }) : _client = client ?? http.Client();
+
+  final Duration requestTimeout;
 
   final http.Client _client;
   String? token;
   String? t1;
   String? sessionId;
+  int _sessionGeneration = 0;
+  int get sessionGeneration => _sessionGeneration;
+
+  void clearSession() {
+    _sessionGeneration++;
+    token = null;
+    t1 = null;
+    sessionId = null;
+  }
+
+  // 覆盖连接和读取响应体。到期后中止底层传输，晚到的响应也不能更新会话。
+  Future<http.Response> _request(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    Map<String, Object?>? body,
+    Duration? timeout,
+  }) {
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      method,
+      uri,
+      abortTrigger: abort.future,
+    )..headers.addAll(headers);
+    if (body != null) request.body = jsonEncode(body);
+    return _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(
+          timeout ?? requestTimeout,
+          onTimeout: () {
+            abort.complete();
+            throw ApiException('请求超时，请检查网络后重试');
+          },
+        );
+  }
+
+  Future<http.Response> _get(Uri uri, {required Map<String, String> headers}) =>
+      _request('GET', uri, headers: headers);
 
   Future<dynamic> get(String path, [Map<String, Object?> query = const {}]) {
     return _sendWithRetry(
-      () => _client.get(AppConfig.apiUri(path, query), headers: _headers),
+      () => _get(AppConfig.apiUri(path, query), headers: _headers),
     );
   }
 
@@ -37,12 +82,18 @@ class ApiClient {
     bool unwrap = true,
   }) {
     return _sendWithRetry(
-      () => _client.get(
-        uri,
-        headers: {'Accept': 'application/json', ...?headers},
-      ),
+      () => _get(uri, headers: {'Accept': 'application/json', ...?headers}),
       unwrap: unwrap,
+      updateSession: false,
     );
+  }
+
+  /// 直接请求外部 URI 并保留外层结构（不剥离 `data`）。
+  ///
+  /// 用于需要读取响应状态码/元数据的跨平台接口（如网易云 `/song/url`
+  /// 的 `code` 与 `data`）。不附带酷狗 session 头，不会影响本应用登录态。
+  Future<dynamic> getRawEnvelope(Uri uri, {Map<String, String>? headers}) {
+    return getRaw(uri, headers: headers, unwrap: false);
   }
 
   /// GET 并保留响应外层结构（不剥离 `data`）。
@@ -54,7 +105,7 @@ class ApiClient {
     Map<String, Object?> query = const {},
   ]) {
     return _sendWithRetry(
-      () => _client.get(AppConfig.apiUri(path, query), headers: _headers),
+      () => _get(AppConfig.apiUri(path, query), headers: _headers),
       unwrap: false,
     );
   }
@@ -63,15 +114,40 @@ class ApiClient {
     String path, {
     Map<String, Object?> query = const {},
     Map<String, Object?>? body,
+    Duration? timeout,
     bool unwrap = true,
+    bool retry = true,
   }) {
     return _sendWithRetry(
-      () => _client.post(
+      () => _request(
+        'POST',
         AppConfig.apiUri(path, query),
         headers: _headers,
-        body: body == null ? null : jsonEncode(body),
+        body: body,
+        timeout: timeout,
       ),
       unwrap: unwrap,
+      maxRetries: retry ? 2 : 0,
+    );
+  }
+
+  /// POST 并保留响应外层结构（不剥离 `data`）。
+  ///
+  /// 需要读取顶层 `status` / `error_code` 判断结果是否被服务端接受的接口用这个。
+  Future<dynamic> postEnvelope(
+    String path, {
+    Map<String, Object?> query = const {},
+    Map<String, Object?>? body,
+    bool retry = true,
+  }) {
+    // 写入结果未知时不能重放。给服务端留足确认时间，同时避免无限期挂起。
+    return post(
+      path,
+      query: query,
+      body: body,
+      unwrap: false,
+      retry: retry,
+      timeout: retry ? null : const Duration(seconds: 60),
     );
   }
 
@@ -96,25 +172,36 @@ class ApiClient {
 
   /// 带自动重试的请求发送。
   ///
-  /// 对连接异常、TLS 握手中途断开及 5xx 响应执行有限重试。
+  /// 允许重试时，对连接异常、握手中断和 5xx 响应执行有限重试。
+  /// 其他错误（如 4xx、格式异常）不重试，直接抛出。
   Future<dynamic> _sendWithRetry(
     Future<http.Response> Function() request, {
     int maxRetries = 2,
     bool unwrap = true,
+    bool updateSession = true,
   }) async {
+    final generation = _sessionGeneration;
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      if (updateSession && generation != _sessionGeneration) {
+        throw ApiException('会话已切换');
+      }
       try {
         final response = await request();
+        if (updateSession && generation != _sessionGeneration) {
+          throw ApiException('会话已切换');
+        }
         if (response.statusCode < 500 || attempt == maxRetries) {
-          return await _processResponse(response, unwrap: unwrap);
+          return await _processResponse(
+            response,
+            unwrap: unwrap,
+            updateSession: updateSession,
+          );
         }
       } on HandshakeException catch (error) {
         // 仅在握手被意外关闭时重试。证书校验等其他错误保留原样。
         if (error.message != 'Connection terminated during handshake') rethrow;
         if (attempt == maxRetries) {
-          throw ApiException(
-            '与服务器建立安全连接时中断，请检查网络或代理后重试。\n$error',
-          );
+          throw ApiException('与服务器建立安全连接时中断，请检查网络或代理后重试。\n$error');
         }
       } on http.ClientException {
         if (attempt == maxRetries) rethrow;
@@ -129,8 +216,11 @@ class ApiClient {
   Future<dynamic> _processResponse(
     http.Response response, {
     bool unwrap = true,
+    bool updateSession = true,
   }) {
-    final responseSessionId = response.headers['x-kg-session-id'];
+    final responseSessionId = updateSession
+        ? response.headers['x-kg-session-id']
+        : null;
     if (responseSessionId != null && responseSessionId.isNotEmpty) {
       sessionId = responseSessionId;
     }

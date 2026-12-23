@@ -32,7 +32,10 @@ class AppConfig {
   static const playlistDetailTtl = Duration(hours: 24); // 歌单/专辑详情
   static const userProfileTtl = Duration(hours: 24); // 用户信息+歌单列表
 
+  static final neteaseApi = Uri.https('wyy.music.api.hoilai.cn');
+
   /// 播放缓存大小上限（超过则按 LRU 清理），下载不设上限（用户主动管理）
+  static const playLosslessCacheMaxBytes = 800 * 1024 * 1024;
   static const playCacheMaxBytes = 300 * 1024 * 1024; // 300MB
 
   /// 下载并发数
