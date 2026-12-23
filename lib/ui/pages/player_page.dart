@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,12 +17,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/player_controller.dart';
 import '../../controllers/theme_controller.dart';
+import '../../core/lyric_timeline.dart';
 import '../../models/music_models.dart';
 import '../../services/cover_service.dart';
 import '../../services/lyric_converter.dart';
 import '../widgets/audio_effects_sheet.dart';
 import '../widgets/audio_quality_sheet.dart';
 import '../widgets/blurred_lyric_view.dart';
+import '../widgets/baked_cover_image.dart';
 import '../widgets/retryable_network_image.dart';
 import '../widgets/lyric_calibration_sheet.dart';
 import '../widgets/playback_speed_sheet.dart';
@@ -168,22 +169,49 @@ class _PlayerBody extends StatefulWidget {
   State<_PlayerBody> createState() => _PlayerBodyState();
 }
 
+SongSheetAction _playingQualityAction(
+  BuildContext context,
+  PlayerController player, {
+  bool grid = true,
+}) {
+  final selected = player.audioQuality.badge;
+  final actual = player.currentActualQualityLabel;
+  // 按钮只占一行，降档原因在可滚动的音质选择弹窗中完整展示。
+  final label = actual.isEmpty || actual == selected
+      ? selected
+      : '$selected → $actual';
+  return SongSheetAction(
+    icon: Icons.high_quality_rounded,
+    title: grid ? '音质' : '音质：${player.audioQuality.label}',
+    subtitle: !grid && actual.isEmpty ? '切换当前播放音质' : label,
+    isGrid: grid,
+    onTap: () => _showAudioQualityPicker(context, player),
+  );
+}
+
 Future<void> _showAudioQualityPicker(
   BuildContext context,
   PlayerController player,
 ) async {
+  if (!context.mounted) return;
+  final actual = player.currentActualQualityLabel;
+  final note = player.qualityAdjustmentNote;
   final quality = await showAudioQualitySheet(
     context: context,
     selected: player.audioQuality,
     title: '切换音质',
-    subtitle: '会重新加载当前歌曲并尽量保持播放进度',
+    subtitle: [
+      if (actual.isNotEmpty) '当前实际音质 $actual',
+      if (note != null && note.isNotEmpty) note,
+      '会重新加载当前歌曲并尽量保持播放进度',
+    ].join('\n'),
   );
   if (quality == null) {
     return;
   }
 
   await player.setAudioQuality(quality, reloadCurrent: true);
-  Toast.success('已切换到 ${quality.label}');
+  Toast.success('已设置为${quality.label}');
 }
 
 SongSheetAction _addPlayingSongAction(
@@ -420,10 +448,29 @@ class _PlayerBodyState extends State<_PlayerBody> {
   }
 }
 
+const _lyricDisplayModeKey = 'settings.lyric_display_mode';
+
 enum _LyricDisplayMode {
   lyricsWithTranslation,
   lyricsOnly,
   lyricsWithRomanization,
+}
+
+_LyricDisplayMode _parseLyricDisplayMode(String? raw) {
+  for (final mode in _LyricDisplayMode.values) {
+    if (mode.name == raw) return mode;
+  }
+  return _LyricDisplayMode.lyricsWithTranslation;
+}
+
+/// 根据当前歌曲实际具备的音轨计算本次生效的显示模式，不覆写用户的偏好设置。
+_LyricDisplayMode _resolveLyricDisplayMode(
+  List<LyricLine> lyrics,
+  _LyricDisplayMode preferred,
+) {
+  return _availableLyricDisplayModes(lyrics).contains(preferred)
+      ? preferred
+      : _LyricDisplayMode.lyricsOnly;
 }
 
 List<_LyricDisplayMode> _availableLyricDisplayModes(List<LyricLine> lyrics) {
@@ -457,10 +504,29 @@ String _lyricDisplayModeLabel(_LyricDisplayMode mode) {
   };
 }
 
+/// 封面、手机歌词和车机以相同规则定位，时间戳相同时选最后一句。
+class _PlaybackLyricController extends LyricController {
+  List<LyricLine> _lines = const [];
+
+  void load(List<LyricLine> lines, _LyricDisplayMode mode) {
+    if (lines.isEmpty) return;
+    _lines = lines;
+    loadLyricModel(
+      convertToFlutterLyricModel(
+        lines,
+        showTranslation: mode == _LyricDisplayMode.lyricsWithTranslation,
+        showRomanization: mode == _LyricDisplayMode.lyricsWithRomanization,
+      ),
+    );
+  }
+
+  @override
+  int getIndexByProgress(Duration progress) =>
+      _lines.isEmpty ? 0 : lyricIndexAt(_lines, progress);
+}
+
 class _ArtworkBackground extends StatefulWidget {
-  const _ArtworkBackground({
-    required this.song,
-  });
+  const _ArtworkBackground({required this.song});
 
   final Song song;
 
@@ -502,6 +568,7 @@ class _ArtworkBackgroundState extends State<_ArtworkBackground> {
   @override
   Widget build(BuildContext context) {
     final coverUrl = _coverUrl;
+    final side = MediaQuery.sizeOf(context).longestSide;
 
     return RepaintBoundary(
       child: ExcludeSemantics(
@@ -510,26 +577,23 @@ class _ArtworkBackgroundState extends State<_ArtworkBackground> {
           children: [
             // 始终显示渐变兜底背景，避免封面加载期间出现纯黑背景
             const _FallbackBackground(),
-            if (coverUrl != null)
-              ClipRect(
-                child: ThemeController.instance.liquidGlassEnabled
-                    ? ImageFiltered(
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: 18,
-                          sigmaY: 18,
-                        ),
-                        child: RetryableNetworkImage(
-                          url: coverUrl,
-                          cacheWidth: 720,
-                          cacheHeight: 720,
-                        ),
-                      )
-                    : RetryableNetworkImage(
-                        url: coverUrl,
-                        cacheWidth: 720,
-                        cacheHeight: 720,
-                      ),
-              ),
+            if (coverUrl != null && coverUrl.isNotEmpty)
+              if (ThemeController.instance.liquidGlassEnabled && side > 0)
+                Image(
+                  fit: BoxFit.cover,
+                  image: BakedCoverImage(
+                    url: coverUrl,
+                    // 将原有模糊半径从逻辑像素换算到背景缩略图。
+                    blurSigma: 18 * BakedCoverImage.pixels / side,
+                  ),
+                  errorBuilder: (_, _, _) => const SizedBox.expand(),
+                )
+              else
+                RetryableNetworkImage(
+                  url: coverUrl,
+                  cacheWidth: 720,
+                  cacheHeight: 720,
+                ),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -745,12 +809,7 @@ class _LandscapeHeader extends StatelessWidget {
           subtitle: player.playbackSpeedLabel,
           onTap: () => showPlaybackSpeedSheet(context: context, player: player),
         ),
-        SongSheetAction(
-          icon: Icons.high_quality_rounded,
-          title: '音质：${player.audioQuality.label}',
-          subtitle: '切换当前播放音质',
-          onTap: () => _showAudioQualityPicker(context, player),
-        ),
+        _playingQualityAction(context, player, grid: false),
         SongSheetAction(
           icon: Icons.auto_awesome_rounded,
           title: '试听高潮',
@@ -1074,29 +1133,32 @@ class _LandscapeLyricPanel extends StatefulWidget {
 }
 
 class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
-  late final LyricController _lyricController;
+  final _lyricController = _PlaybackLyricController();
   late final Ticker _ticker;
   bool _isUserSelecting = false;
+
   /// 已加载歌词的快照：用于区分"歌词为空但准备中"与"歌词为空且加载完成"。
   List<LyricLine> _loadedLyrics = const [];
+
   /// 上次的准备状态快照：isPreparing 变化时也要刷新（"正在准备音乐..."->"暂无歌词"）。
   bool _lastPreparing = false;
   double _lyricScale = 1.0;
-  late _LyricDisplayMode _displayMode;
+  _LyricDisplayMode _preferredDisplayMode =
+      _LyricDisplayMode.lyricsWithTranslation;
+  bool _userChangedScale = false;
+  bool _userChangedDisplayMode = false;
 
   @override
   void initState() {
     super.initState();
     _loadedLyrics = widget.lyrics;
     _lastPreparing = widget.player.isPreparing;
-    _displayMode = _initialDisplayMode(_loadedLyrics);
-    _loadLyricScale();
-    _lyricController = LyricController();
+    _loadLyricPreferences();
     _lyricController.setOnTapLineCallback((position) {
-      widget.player.seekToLyric(position);
+      unawaited(widget.player.seekToLyric(position));
     });
     _lyricController.isSelectingNotifier.addListener(_onSelectingChanged);
-    // 车机全屏布局下，歌词并非由父级 rebuild 传入（_PlayerPage 仅在
+    // 横屏分栏布局下，歌词并非由父级 rebuild 传入（_PlayerPage 仅在
     // currentSong 变化时 setState），切歌后 isPreparing/lyrics 的后续变化
     // 必须由本组件自己监听 player，否则歌词会一直卡在"正在准备音乐..."。
     widget.player.addListener(_onPlayerChanged);
@@ -1105,44 +1167,50 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
     _syncTicker();
   }
 
-  Future<void> _loadLyricScale() async {
+  Future<void> _loadLyricPreferences() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted) {
-      final scale = prefs.getDouble(_lyricScaleKey) ?? 1.0;
-      setState(() => _lyricScale = _lyricScaleStep(scale));
-    }
+    if (!mounted) return;
+    final scale = prefs.getDouble(_lyricScaleKey) ?? 1.0;
+    final preferred = _parseLyricDisplayMode(
+      prefs.getString(_lyricDisplayModeKey),
+    );
+    setState(() {
+      if (!_userChangedScale) _lyricScale = _lyricScaleStep(scale);
+      if (!_userChangedDisplayMode && _preferredDisplayMode != preferred) {
+        _preferredDisplayMode = preferred;
+        _syncLyrics();
+      }
+    });
   }
 
   Future<void> _setLyricScale(double scale) async {
+    _userChangedScale = true;
     final clamped = _lyricScaleStep(scale);
     setState(() => _lyricScale = clamped);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_lyricScaleKey, clamped);
   }
 
-  _LyricDisplayMode _initialDisplayMode(List<LyricLine> lyrics) {
-    final modes = _availableLyricDisplayModes(lyrics);
-    return modes.isNotEmpty ? modes.first : _LyricDisplayMode.lyricsOnly;
-  }
-
-  _LyricDisplayMode _normalizeDisplayMode(
-    List<LyricLine> lyrics,
-    _LyricDisplayMode currentMode,
-  ) {
-    final modes = _availableLyricDisplayModes(lyrics);
-    if (modes.contains(currentMode)) return currentMode;
-    return modes.isNotEmpty ? modes.first : _LyricDisplayMode.lyricsOnly;
+  Future<void> _setPreferredDisplayMode(_LyricDisplayMode mode) async {
+    _userChangedDisplayMode = true;
+    setState(() {
+      _preferredDisplayMode = mode;
+      _syncLyrics();
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lyricDisplayModeKey, mode.name);
   }
 
   void _toggleDisplayMode() {
     final modes = _availableLyricDisplayModes(_loadedLyrics);
     if (modes.length <= 1) return;
-    final idx = modes.indexOf(_displayMode);
+    final effective = _resolveLyricDisplayMode(
+      _loadedLyrics,
+      _preferredDisplayMode,
+    );
+    final idx = modes.indexOf(effective);
     final nextIdx = idx >= 0 ? (idx + 1) % modes.length : 0;
-    setState(() {
-      _displayMode = modes[nextIdx];
-      _syncLyrics();
-    });
+    unawaited(_setPreferredDisplayMode(modes[nextIdx]));
   }
 
   @override
@@ -1155,7 +1223,6 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
     if (oldWidget.songHash != widget.songHash ||
         oldWidget.lyrics != widget.lyrics) {
       _loadedLyrics = widget.lyrics;
-      _displayMode = _normalizeDisplayMode(_loadedLyrics, _displayMode);
       _syncLyrics();
     }
     _syncTicker();
@@ -1178,13 +1245,13 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
   /// player 状态变化（切歌/加载完成/歌词到达）时自动刷新，不依赖父级 rebuild。
   void _onPlayerChanged() {
     if (!mounted) return;
-    final current = List.of(widget.player.lyrics);
-    final changed = !listEquals(current, _loadedLyrics) ||
+    final current = widget.player.lyrics;
+    final changed =
+        !listEquals(current, _loadedLyrics) ||
         _lastPreparing != widget.player.isPreparing;
     if (changed) {
       _loadedLyrics = current;
       _lastPreparing = widget.player.isPreparing;
-      _displayMode = _normalizeDisplayMode(_loadedLyrics, _displayMode);
       setState(() {
         _syncLyrics();
         _syncTicker();
@@ -1195,22 +1262,14 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
   }
 
   void _syncLyrics() {
-    final lyrics = _loadedLyrics;
-    if (lyrics.isNotEmpty) {
-      final mode = _normalizeDisplayMode(lyrics, _displayMode);
-      final model = convertToFlutterLyricModel(
-        lyrics,
-        showTranslation: mode == _LyricDisplayMode.lyricsWithTranslation,
-        showRomanization: mode == _LyricDisplayMode.lyricsWithRomanization,
-      );
-      _lyricController.loadLyricModel(model);
-    }
+    _lyricController.load(
+      _loadedLyrics,
+      _resolveLyricDisplayMode(_loadedLyrics, _preferredDisplayMode),
+    );
   }
 
   void _syncTicker() {
-    if (!widget.player.isPlaying &&
-        !_isUserSelecting &&
-        !widget.player.isScrubbing) {
+    if (_loadedLyrics.isNotEmpty && !widget.player.isScrubbing) {
       _lyricController.setProgress(widget.player.lyricPosition);
     }
     final shouldTick =
@@ -1254,7 +1313,7 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
     final translationFontSize = (widget.compact ? 14.0 : 18.0) * _lyricScale;
     final availableModes = _availableLyricDisplayModes(lyrics);
     final canToggleMode = availableModes.length > 1;
-    final displayMode = _normalizeDisplayMode(lyrics, _displayMode);
+    final displayMode = _resolveLyricDisplayMode(lyrics, _preferredDisplayMode);
 
     return Stack(
       children: [
@@ -1275,12 +1334,13 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
                 height: 1.18,
                 fontWeight: FontWeight.w900,
               ),
-              translationStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                color: Colors.white.withValues(alpha: .42),
-                fontSize: translationFontSize,
-                height: 1.24,
-                fontWeight: FontWeight.w700,
-              ),
+              translationStyle: Theme.of(context).textTheme.bodyMedium!
+                  .copyWith(
+                    color: Colors.white.withValues(alpha: .42),
+                    fontSize: translationFontSize,
+                    height: 1.24,
+                    fontWeight: FontWeight.w700,
+                  ),
               lineGap: widget.compact ? 10 : 16,
               contentPadding: EdgeInsets.symmetric(
                 horizontal: 24,
@@ -1290,6 +1350,11 @@ class _LandscapeLyricPanelState extends State<_LandscapeLyricPanel> {
               textAlign: TextAlign.left,
               contentAlignment: CrossAxisAlignment.start,
               activeHighlightColor: Colors.white,
+              enableSwitchAnimation: true,
+              switchEnterDuration: const Duration(milliseconds: 320),
+              switchExitDuration: const Duration(milliseconds: 280),
+              switchEnterCurve: Curves.easeOutCubic,
+              switchExitCurve: Curves.easeOutCubic,
             ),
           ),
         ),
@@ -1460,13 +1525,7 @@ class _TopBar extends StatelessWidget {
           isGrid: true,
           onTap: () => showPlaybackSpeedSheet(context: context, player: player),
         ),
-        SongSheetAction(
-          icon: Icons.high_quality_rounded,
-          title: '音质',
-          subtitle: player.audioQuality.badge,
-          isGrid: true,
-          onTap: () => _showAudioQualityPicker(context, player),
-        ),
+        _playingQualityAction(context, player),
         SongSheetAction(
           icon: Icons.graphic_eq_rounded,
           title: '音效',
@@ -1595,20 +1654,16 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
           title: '倍速',
           subtitle: widget.player.playbackSpeedLabel,
           isGrid: true,
-          onTap: () => showPlaybackSpeedSheet(context: context, player: widget.player),
+          onTap: () =>
+              showPlaybackSpeedSheet(context: context, player: widget.player),
         ),
-        SongSheetAction(
-          icon: Icons.high_quality_rounded,
-          title: '音质',
-          subtitle: widget.player.audioQuality.badge,
-          isGrid: true,
-          onTap: () => _showAudioQualityPicker(context, widget.player),
-        ),
+        _playingQualityAction(context, widget.player),
         SongSheetAction(
           icon: Icons.graphic_eq_rounded,
           title: '音效',
           isGrid: true,
-          onTap: () => showAudioEffectsSheet(context: context, player: widget.player),
+          onTap: () =>
+              showAudioEffectsSheet(context: context, player: widget.player),
         ),
         SongSheetAction(
           icon: Icons.bedtime_outlined,
@@ -1617,7 +1672,8 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
               ? null
               : formatDuration(widget.player.sleepTimerRemaining!),
           isGrid: true,
-          onTap: () => showSleepTimerSheet(context: context, player: widget.player),
+          onTap: () =>
+              showSleepTimerSheet(context: context, player: widget.player),
         ),
       ],
     );
@@ -1638,74 +1694,60 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
         final compact = constraints.maxHeight < 620;
         // 极矮横屏（某些分辨率）下：唱片区弹性缩放，控制按钮永不被挤出屏幕
         final tiny = constraints.maxHeight < 460;
+        final short = constraints.maxHeight < 250;
         final artworkMaxWidth = compact ? 250.0 : 330.0;
 
         return Padding(
-          padding: const EdgeInsets.fromLTRB(28, 12, 28, 18),
+          padding: short
+              ? const EdgeInsets.symmetric(horizontal: 28)
+              : const EdgeInsets.fromLTRB(28, 12, 28, 18),
           child: Column(
             children: [
-              if (tiny) ...[
-                // 高度不足时封面自动缩放，优先保证控制按钮完整可见
-                Expanded(
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox.square(
-                        dimension: artworkMaxWidth,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _openMoreMenu(context),
-                          child: Hero(
-                            tag: 'player_cover',
-                            child: SongArtwork(
-                              song: widget.song,
-                              size: double.infinity,
-                              borderRadius: 8,
+              // 先为播控和歌词预留高度，剩余空间不足时只缩小封面。
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: artworkMaxWidth),
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _openMoreMenu(context),
+                            child: Hero(
+                              tag: 'player_cover',
+                              child: SongArtwork(
+                                song: widget.song,
+                                size: double.infinity,
+                                borderRadius: 8,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                // 矮屏没有歌词预览区，评论入口同样要保留，否则会找不到。
-                _CommentEntry(player: widget.player, song: widget.song),
-              ] else ...[
-                // 常规竖屏/横屏：保持原有固定尺寸布局
-                const Spacer(),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: artworkMaxWidth),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _openMoreMenu(context),
-                      child: Hero(
-                        tag: 'player_cover',
-                        child: SongArtwork(
-                          song: widget.song,
-                          size: double.infinity,
-                          borderRadius: 8,
-                        ),
+                    if (!tiny) ...[
+                      SizedBox(height: compact ? 14 : 26),
+                      _PosterLyricPreview(
+                        player: widget.player,
+                        onTap: widget.onOpenLyrics,
+                        isPageVisible: widget.isPageVisible,
                       ),
-                    ),
-                  ),
+                      if (!compact) const SizedBox(height: 4),
+                      _CommentEntry(player: widget.player, song: widget.song),
+                    ],
+                  ],
                 ),
-                SizedBox(height: compact ? 14 : 26),
-                _PosterLyricPreview(
-                  player: widget.player,
-                  onTap: widget.onOpenLyrics,
-                  isPageVisible: widget.isPageVisible,
-                ),
-                if (!compact) const SizedBox(height: 4),
-                _CommentEntry(player: widget.player, song: widget.song),
-                const Spacer(),
-              ],
-              _Progress(player: widget.player, bright: true),
-              const SizedBox(height: 10),
+              ),
+              if (tiny) _CommentEntry(player: widget.player, song: widget.song),
+              _Progress(player: widget.player, bright: true, compact: short),
+              SizedBox(height: short ? 2 : 10),
               _Controls(
                 player: widget.player,
                 bright: true,
+                denseOverride: short,
                 onQueue: widget.onQueue,
               ),
             ],
@@ -1769,19 +1811,6 @@ class _PosterPlayerPageState extends State<_PosterPlayerPage>
   }
 }
 
-int _activeLyricIndexFor(List<LyricLine> lyrics, Duration position) {
-  if (lyrics.isEmpty) return -1;
-  var index = 0;
-  for (var i = 0; i < lyrics.length; i++) {
-    if (position >= lyrics[i].time) {
-      index = i;
-    } else {
-      break;
-    }
-  }
-  return index;
-}
-
 class _PosterLyricPreview extends StatefulWidget {
   const _PosterLyricPreview({
     required this.player,
@@ -1815,7 +1844,7 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
     _positionNotifier.value = widget.player.lyricPosition;
     _lastLyrics = widget.player.lyrics;
     _lastIsPreparing = widget.player.isPreparing;
-    _currentIndex = _activeLyricIndexFor(_lastLyrics, _positionNotifier.value);
+    _currentIndex = lyricIndexAt(_lastLyrics, _positionNotifier.value);
     _ticker = Ticker(_onTick);
     widget.player.addListener(_syncTicker);
     _syncTicker();
@@ -1852,13 +1881,13 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
       _lastLyrics = widget.player.lyrics;
       _lastIsPreparing = widget.player.isPreparing;
       _positionNotifier.value = widget.player.lyricPosition;
-      _currentIndex = _activeLyricIndexFor(
-        _lastLyrics,
-        _positionNotifier.value,
-      );
+      _currentIndex = lyricIndexAt(_lastLyrics, _positionNotifier.value);
       if (mounted) {
         setState(() {});
       }
+    } else if (widget.isPageVisible && !widget.player.isScrubbing) {
+      // 暂停时没有逐帧回调，seek 和切页也要刷新预览行号。
+      _updatePreview();
     }
     final shouldTick =
         widget.isPageVisible &&
@@ -1876,11 +1905,15 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
     if (!mounted || widget.player.isScrubbing) {
       return;
     }
+    _updatePreview();
+  }
+
+  void _updatePreview() {
     final lyrics = widget.player.lyrics;
     if (lyrics.isEmpty) return;
     final newPos = widget.player.lyricPosition;
     _positionNotifier.value = newPos;
-    final newIndex = _activeLyricIndexFor(lyrics, newPos);
+    final newIndex = lyricIndexAt(lyrics, newPos);
     // 只有换行时才调用 setState 重建组件树，避免卡拉OK逐字进度每帧全量 rebuild
     if (newIndex != _currentIndex) {
       setState(() {
@@ -1924,7 +1957,7 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
 
     final index = _currentIndex >= 0 && _currentIndex < lyrics.length
         ? _currentIndex
-        : _activeLyricIndexFor(lyrics, _positionNotifier.value);
+        : lyricIndexAt(lyrics, _positionNotifier.value);
     final current = lyrics[index];
     final next = index + 1 < lyrics.length ? lyrics[index + 1] : null;
     final currentStyle = Theme.of(context).textTheme.titleLarge!.copyWith(
@@ -1970,11 +2003,14 @@ class _PosterLyricPreviewState extends State<_PosterLyricPreview> {
               SizedBox(
                 height: compact ? 16 : 25,
                 child: _MarqueeSingleLine(
-                  textKey: current.translation != null && current.translation!.isNotEmpty
+                  textKey:
+                      current.translation != null &&
+                          current.translation!.isNotEmpty
                       ? current.time.inMilliseconds
                       : (next?.time.inMilliseconds ?? -1),
                   child: Text(
-                    current.translation != null && current.translation!.isNotEmpty
+                    current.translation != null &&
+                            current.translation!.isNotEmpty
                         ? current.translation!
                         : (next?.text ?? ''),
                     textAlign: TextAlign.center,
@@ -2117,12 +2153,18 @@ class _LyricPlayerPage extends StatefulWidget {
 
 class _LyricPlayerPageState extends State<_LyricPlayerPage>
     with AutomaticKeepAliveClientMixin {
-  late _LyricDisplayMode _displayMode;
+  _LyricDisplayMode _preferredDisplayMode =
+      _LyricDisplayMode.lyricsWithTranslation;
+  bool _userChangedScale = false;
+  bool _userChangedDisplayMode = false;
   List<LyricLine> _lastLyrics = const [];
 
+  /// 歌词字体缩放倍率（持久化）。
   double _lyricScale = 1.0;
   bool _showBottomControls = true;
   bool _showScaleMenu = false;
+  late bool _playing;
+  late Duration _lastOffset;
 
   bool _lastLyricBlurEnabled = false;
   bool _lastIsPreparing = false;
@@ -2130,11 +2172,12 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
   @override
   void initState() {
     super.initState();
+    _playing = widget.player.isPlaying;
+    _lastOffset = widget.player.lyricOffset;
     _lastLyrics = widget.player.lyrics;
     _lastLyricBlurEnabled = widget.player.lyricBlurEnabled;
     _lastIsPreparing = widget.player.isPreparing;
-    _displayMode = _initialLyricDisplayMode(_lastLyrics);
-    _loadLyricScale();
+    _loadLyricPreferences();
     widget.player.addListener(_onPlayerLyricsChanged);
   }
 
@@ -2149,29 +2192,46 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
     final preparingChanged = widget.player.isPreparing != _lastIsPreparing;
     if (widget.player.lyrics != _lastLyrics ||
         blurChanged ||
+        _lastOffset != widget.player.lyricOffset ||
+        _playing != widget.player.isPlaying ||
         preparingChanged) {
+      _playing = widget.player.isPlaying;
+      _lastOffset = widget.player.lyricOffset;
       _lastLyrics = widget.player.lyrics;
       _lastLyricBlurEnabled = widget.player.lyricBlurEnabled;
       _lastIsPreparing = widget.player.isPreparing;
-      setState(() {
-        _displayMode = _normalizeLyricDisplayMode(_lastLyrics, _displayMode);
-      });
+      setState(() {});
     }
   }
 
-  Future<void> _loadLyricScale() async {
+  Future<void> _loadLyricPreferences() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted) {
-      final scale = prefs.getDouble(_lyricScaleKey) ?? 1.0;
-      setState(() => _lyricScale = _lyricScaleStep(scale));
-    }
+    if (!mounted) return;
+    setState(() {
+      if (!_userChangedScale) {
+        _lyricScale = _lyricScaleStep(prefs.getDouble(_lyricScaleKey) ?? 1.0);
+      }
+      if (!_userChangedDisplayMode) {
+        _preferredDisplayMode = _parseLyricDisplayMode(
+          prefs.getString(_lyricDisplayModeKey),
+        );
+      }
+    });
   }
 
   Future<void> _setLyricScale(double scale) async {
+    _userChangedScale = true;
     final clamped = _lyricScaleStep(scale);
     setState(() => _lyricScale = clamped);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_lyricScaleKey, clamped);
+  }
+
+  Future<void> _setPreferredDisplayMode(_LyricDisplayMode mode) async {
+    _userChangedDisplayMode = true;
+    setState(() => _preferredDisplayMode = mode);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lyricDisplayModeKey, mode.name);
   }
 
   @override
@@ -2184,36 +2244,10 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
       oldWidget.player.removeListener(_onPlayerLyricsChanged);
       widget.player.addListener(_onPlayerLyricsChanged);
     }
-    if (!widget.isPageVisible || oldWidget.song.id != widget.song.id) {
+    if (!widget.isPageVisible ||
+        !oldWidget.song.matchesPlaybackTrack(widget.song)) {
       _showScaleMenu = false;
     }
-    if (oldWidget.song.hash != widget.song.hash ||
-        oldWidget.player.lyrics != widget.player.lyrics) {
-      _displayMode = _normalizeLyricDisplayMode(
-        widget.player.lyrics,
-        _displayMode,
-      );
-    }
-  }
-
-  _LyricDisplayMode _initialLyricDisplayMode(List<LyricLine> lyrics) {
-    final availableModes = _availableLyricDisplayModes(lyrics);
-    return availableModes.isNotEmpty
-        ? availableModes.first
-        : _LyricDisplayMode.lyricsOnly;
-  }
-
-  _LyricDisplayMode _normalizeLyricDisplayMode(
-    List<LyricLine> lyrics,
-    _LyricDisplayMode currentMode,
-  ) {
-    final availableModes = _availableLyricDisplayModes(lyrics);
-    if (availableModes.contains(currentMode)) {
-      return currentMode;
-    }
-    return availableModes.isNotEmpty
-        ? availableModes.first
-        : _LyricDisplayMode.lyricsOnly;
   }
 
   void _toggleLyricDisplayMode() {
@@ -2222,11 +2256,15 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
       return;
     }
 
-    final currentIndex = availableModes.indexOf(_displayMode);
+    final effective = _resolveLyricDisplayMode(
+      widget.player.lyrics,
+      _preferredDisplayMode,
+    );
+    final currentIndex = availableModes.indexOf(effective);
     final nextIndex = currentIndex >= 0
         ? (currentIndex + 1) % availableModes.length
         : 0;
-    setState(() => _displayMode = availableModes[nextIndex]);
+    unawaited(_setPreferredDisplayMode(availableModes[nextIndex]));
   }
 
   Widget _buildScaleMenu(double size) {
@@ -2363,9 +2401,9 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
     super.build(context);
     final availableModes = _availableLyricDisplayModes(widget.player.lyrics);
     final canToggleLyricDisplayMode = availableModes.length > 1;
-    final displayMode = _normalizeLyricDisplayMode(
+    final displayMode = _resolveLyricDisplayMode(
       widget.player.lyrics,
-      _displayMode,
+      _preferredDisplayMode,
     );
     final buttonSize = widget.isWatch ? 30.0 : 48.0;
     final gap = widget.isWatch ? 4.0 : 8.0;
@@ -2376,14 +2414,7 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
           : const EdgeInsets.fromLTRB(20, 8, 20, 18),
       child: Stack(
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            // 浮层展开时，首次点歌词只收起浮层，避免同时隐藏底栏。
-            onTap: _showScaleMenu
-                ? null
-                : () => setState(
-                    () => _showBottomControls = !_showBottomControls,
-                  ),
+          Positioned.fill(
             child: _LyricViewport(
               player: widget.player,
               lyrics: widget.player.lyrics,
@@ -2392,8 +2423,12 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
               isPageVisible: widget.isPageVisible,
               lyricScale: _lyricScale,
               compact: widget.isWatch,
+              onEmptyTap: () =>
+                  setState(() => _showBottomControls = !_showBottomControls),
             ),
           ),
+          // 字号浮层打开时，首次点歌词仅关闭浮层，不能触发跳转或隐藏底栏。
+          if (_showScaleMenu) const Positioned.fill(child: AbsorbPointer()),
           if (canToggleLyricDisplayMode && _showBottomControls)
             Positioned(
               right: 0,
@@ -2432,6 +2467,7 @@ class _LyricPlayerPageState extends State<_LyricPlayerPage>
 
 class _LyricViewport extends StatefulWidget {
   const _LyricViewport({
+    required this.onEmptyTap,
     required this.player,
     required this.lyrics,
     required this.isPreparing,
@@ -2441,6 +2477,7 @@ class _LyricViewport extends StatefulWidget {
     this.compact = false,
   });
 
+  final VoidCallback onEmptyTap;
   final PlayerController player;
   final List<LyricLine> lyrics;
   final bool isPreparing;
@@ -2460,18 +2497,14 @@ class _LyricViewportState extends State<_LyricViewport> {
   static const double _lyricBlurSigma = 3.0;
   static const double _lyricBlurStep = 0.7;
 
-  late final LyricController _lyricController;
+  final _lyricController = _PlaybackLyricController();
   late final Ticker _ticker;
-  bool _isUserSelecting = false;
 
   @override
   void initState() {
     super.initState();
-    _lyricController = LyricController();
-    _lyricController.setOnTapLineCallback((position) {
-      widget.player.seekToLyric(position);
-    });
-    _lyricController.isSelectingNotifier.addListener(_onSelectingChanged);
+    _lyricController.setOnTapLineCallback(_jumpToLine);
+
     _syncLyrics();
     _ticker = Ticker(_onTick);
     widget.player.addListener(_syncTicker);
@@ -2485,6 +2518,10 @@ class _LyricViewportState extends State<_LyricViewport> {
       oldWidget.player.removeListener(_syncTicker);
       widget.player.addListener(_syncTicker);
     }
+    if ((oldWidget.isPageVisible && !widget.isPageVisible) ||
+        widget.lyrics.isEmpty) {
+      _lyricController.stopSelection();
+    }
     if (oldWidget.lyrics != widget.lyrics ||
         oldWidget.displayMode != widget.displayMode) {
       _syncLyrics();
@@ -2495,45 +2532,28 @@ class _LyricViewportState extends State<_LyricViewport> {
   @override
   void dispose() {
     widget.player.removeListener(_syncTicker);
-    _lyricController.isSelectingNotifier.removeListener(_onSelectingChanged);
     _ticker.dispose();
     _lyricController.dispose();
     super.dispose();
   }
 
-  void _onSelectingChanged() {
-    _isUserSelecting = _lyricController.isSelectingNotifier.value;
-    _syncTicker();
+  void _jumpToLine(Duration time) {
+    unawaited(widget.player.seekToLyric(time));
+    _lyricController.stopSelection();
   }
 
   void _syncLyrics() {
-    final lyrics = widget.lyrics;
-    if (lyrics.isEmpty) return;
-    final showTranslation =
-        widget.displayMode == _LyricDisplayMode.lyricsWithTranslation;
-    final showRomanization =
-        widget.displayMode == _LyricDisplayMode.lyricsWithRomanization;
-    _lyricController.loadLyricModel(
-      convertToFlutterLyricModel(
-        lyrics,
-        showTranslation: showTranslation,
-        showRomanization: showRomanization,
-      ),
-    );
+    _lyricController.load(widget.lyrics, widget.displayMode);
   }
 
   void _syncTicker() {
-    if (!widget.player.isPlaying &&
-        !_isUserSelecting &&
-        !widget.player.isScrubbing) {
-      _lyricController.setProgress(widget.player.lyricPosition);
-    }
-    final shouldTick =
+    final visible =
         widget.isPageVisible &&
-        widget.player.isPlaying &&
         widget.lyrics.isNotEmpty &&
-        !widget.player.isScrubbing &&
-        !_isUserSelecting;
+        !widget.player.isScrubbing;
+    // 同步离散的进度变化（切页、暂停、seek、歌词加载），无需启动帧循环。
+    if (visible) _lyricController.setProgress(widget.player.lyricPosition);
+    final shouldTick = visible && widget.player.isPlaying;
     if (shouldTick && !_ticker.isActive) {
       _ticker.start();
     } else if (!shouldTick && _ticker.isActive) {
@@ -2552,13 +2572,17 @@ class _LyricViewportState extends State<_LyricViewport> {
   Widget build(BuildContext context) {
     final lyrics = widget.lyrics;
     if (lyrics.isEmpty) {
-      return Center(
-        child: Text(
-          widget.isPreparing ? '正在准备音乐...' : '暂无歌词',
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-            color: Colors.white,
-            fontWeight: FontWeight.w800,
-            fontSize: widget.compact ? 15 : null,
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onEmptyTap,
+        child: Center(
+          child: Text(
+            widget.isPreparing ? '正在准备音乐...' : '暂无歌词',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              fontSize: widget.compact ? 15 : null,
+            ),
           ),
         ),
       );
@@ -2599,12 +2623,19 @@ class _LyricViewportState extends State<_LyricViewport> {
         horizontal: widget.compact ? 8 : 20,
         vertical: 40 * scale * baseScale,
       ),
+      activeLineResumeDuration: const Duration(milliseconds: 3500),
       anchorPosition: _lyricAnchorFraction,
       activeAnchorPosition: _lyricAnchorFraction,
       fadeRange: FadeRange(top: 40, bottom: 40),
       textAlign: TextAlign.left,
       contentAlignment: CrossAxisAlignment.start,
       activeHighlightColor: Colors.white,
+      // 开启行切换动画：上一句缩小淡出、下一句放大淡入并平滑过渡颜色。
+      enableSwitchAnimation: true,
+      switchEnterDuration: const Duration(milliseconds: 320),
+      switchExitDuration: const Duration(milliseconds: 280),
+      switchEnterCurve: Curves.easeOutCubic,
+      switchExitCurve: Curves.easeOutCubic,
       scrollDuration: const Duration(milliseconds: 480),
       scrollCurve: const Cubic(0.16, 1.0, 0.3, 1.0),
     );
@@ -2613,14 +2644,152 @@ class _LyricViewportState extends State<_LyricViewport> {
     final maxBlurSigma = blurEnabled ? _lyricBlurSigma : 0.0;
     final blurStep = blurEnabled ? _lyricBlurStep : 0.0;
 
-    return ExcludeSemantics(
-      // 歌词视图高频更新会触发 Windows AXTree 竞态崩溃，排除语义树
-      child: BlurredLyricView(
-        controller: _lyricController,
-        style: lyricStyle,
-        maxBlurSigma: maxBlurSigma,
-        blurStep: blurStep,
-      ),
+    final lyricView = BlurredLyricView(
+      controller: _lyricController,
+      playing: widget.player.isPlaying,
+      onEmptyTap: widget.onEmptyTap,
+      style: lyricStyle,
+      maxBlurSigma: maxBlurSigma,
+      blurStep: blurStep,
+    );
+
+    final Widget lyricContent = defaultTargetPlatform == TargetPlatform.windows
+        // Windows 上避免逐字高频重绘进入 AXTree 竞态崩溃，保留隔离。
+        ? ExcludeSemantics(child: lyricView)
+        : ListenableBuilder(
+            listenable: Listenable.merge([
+              _lyricController.activeIndexNotifiter,
+              _lyricController.selectedIndexNotifier,
+              _lyricController.isSelectingNotifier,
+            ]),
+            builder: (context, child) {
+              final isSelecting = _lyricController.isSelectingNotifier.value;
+              final index = isSelecting
+                  ? _lyricController.selectedIndexNotifier.value
+                  : _lyricController.activeIndexNotifiter.value;
+              final text = index >= 0 && index < lyrics.length
+                  ? lyrics[index].text
+                  : '';
+              final label = text.isEmpty
+                  ? '歌词区域'
+                  : (isSelecting ? '已定位歌词：$text' : '当前歌词：$text');
+              return Semantics(
+                container: true,
+                label: label,
+                hint: '上下滑动浏览歌词，点击歌词文字可跳转播放',
+                child: child,
+              );
+            },
+            child: ExcludeSemantics(child: lyricView),
+          );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(child: lyricContent),
+            // 无痕线浏览选句：在目标行右侧浮现轻量化时间与跳转按钮，不画横贯全屏的线。
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                _lyricController.isSelectingNotifier,
+                _lyricController.selectedIndexNotifier,
+                _lyricController.anchorPositionNotifier,
+              ]),
+              builder: (context, _) {
+                final index = _lyricController.selectedIndexNotifier.value;
+                if (!_lyricController.isSelectingNotifier.value ||
+                    index < 0 ||
+                    index >= lyrics.length) {
+                  return const SizedBox.shrink();
+                }
+                final line = lyrics[index];
+                final time = formatDuration(
+                  widget.player.lyricSeekTarget(line.time),
+                );
+                final anchorY =
+                    _lyricController.anchorPositionNotifier.value > 0
+                    ? _lyricController.anchorPositionNotifier.value
+                    : constraints.maxHeight * _lyricAnchorFraction;
+                final maxTop = math.max(
+                  8.0,
+                  constraints.maxHeight - (widget.compact ? 44.0 : 118.0),
+                );
+                final pillTop = (anchorY - (widget.compact ? 16.0 : 20.0))
+                    .clamp(8.0, maxTop);
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned(
+                      top: pillTop,
+                      right: 0,
+                      child: Semantics(
+                        button: true,
+                        label: '跳转到 $time ${line.text}',
+                        child: Tooltip(
+                          message: '跳转到 $time',
+                          child: Material(
+                            color: Colors.white.withValues(alpha: .14),
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: .22),
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => _jumpToLine(line.time),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: widget.compact ? 8 : 11,
+                                  vertical: widget.compact ? 5 : 7,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      time,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(
+                                          alpha: .94,
+                                        ),
+                                        fontSize: widget.compact ? 11 : 12,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: widget.compact ? 15 : 17,
+                                      color: Colors.white,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: widget.compact ? 38 : 66,
+                      child: _GlassIconButton(
+                        tooltip: '回到当前歌词',
+                        size: widget.compact ? 30 : null,
+                        onPressed: _lyricController.stopSelection,
+                        icon: Icons.my_location_rounded,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2824,131 +2993,138 @@ class _Progress extends StatelessWidget {
     // 不依赖外层 AnimatedBuilder(player) 的全量广播。
     // 联合监听 player：暂停状态下歌曲 load 完成时 duration/climax
     // 异步解析完成后也能驱动重绘（暂停期间 positionNotifier 不派发）。
-    return ListenableBuilder(
-      listenable: Listenable.merge([player, player.positionNotifier]),
-      builder: (context, _) {
-    final position = player.positionNotifier.value;
-    final max = player.duration.inMilliseconds <= 0
-        ? 1.0
-        : player.duration.inMilliseconds.toDouble();
-    final value = position.inMilliseconds
-        .clamp(0, max.toInt())
-        .toDouble();
-    final textColor = bright
-        ? Colors.white.withValues(alpha: .64)
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-    // 高潮片段时间点（进度条小圆点），无高潮或无效时为空。
-    final climax = player.climax;
-    final climaxFraction = climax != null &&
-            climax.isValid &&
-            max > 0 &&
-            climax.startTime.inMilliseconds <= max.toInt()
-        ? climax.startTime.inMilliseconds / max
-        : null;
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([player, player.positionNotifier]),
+        builder: (context, _) {
+          final position = player.positionNotifier.value;
+          final max = player.duration.inMilliseconds <= 0
+              ? 1.0
+              : player.duration.inMilliseconds.toDouble();
+          final value = position.inMilliseconds
+              .clamp(0, max.toInt())
+              .toDouble();
+          final textColor = bright
+              ? Colors.white.withValues(alpha: .64)
+              : Theme.of(context).colorScheme.onSurfaceVariant;
+          // 高潮片段时间点（进度条小圆点），无高潮或无效时为空。
+          final climax = player.climax;
+          final climaxFraction =
+              climax != null &&
+                  climax.isValid &&
+                  max > 0 &&
+                  climax.startTime.inMilliseconds <= max.toInt()
+              ? climax.startTime.inMilliseconds / max
+              : null;
 
-    return Column(
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final thumbRadius = compact ? 4.0 : 5.0;
-            final dotSize = compact ? 7.0 : 8.0;
-            return Stack(
-              alignment: Alignment.centerLeft,
-              clipBehavior: Clip.none,
-              children: [
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: compact ? 3 : 5,
-                    thumbShape: RoundSliderThumbShape(
-                      enabledThumbRadius: compact ? 4 : 5,
-                    ),
-                    overlayShape: RoundSliderOverlayShape(
-                      overlayRadius: compact ? 10 : 14,
-                    ),
-                    activeTrackColor: bright
-                        ? Colors.white.withValues(alpha: .86)
-                        : Theme.of(context).colorScheme.primary,
-                    inactiveTrackColor: bright
-                        ? Colors.white.withValues(alpha: .25)
-                        : Theme.of(context).colorScheme.surfaceContainerHighest,
-                    thumbColor: Colors.white,
-                  ),
-                  child: Slider(
-                    value: value,
-                    max: max,
-                    onChanged: (value) =>
-                        player.previewSeek(
-                            Duration(milliseconds: value.round())),
-                    onChangeEnd: (value) =>
-                        player.seek(Duration(milliseconds: value.round())),
-                  ),
-                ),
-                if (climaxFraction != null)
-                  // 用 Stack 的 Alignment 定位垂直方向，而不是写死 top 值：
-                  // Slider 的实际高度随主题 / 紧凑档变化，硬编码会错位（手表上会跑到轨道下方）。
-                  Align(
+          return Column(
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final thumbRadius = compact ? 4.0 : 5.0;
+                  final dotSize = compact ? 7.0 : 8.0;
+                  return Stack(
                     alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: thumbRadius +
-                            climaxFraction * (width - 2 * thumbRadius) -
-                            dotSize / 2,
-                      ),
-                      child: IgnorePointer(
-                        child: Container(
-                          width: dotSize,
-                          height: dotSize,
-                          decoration: BoxDecoration(
-                            color: bright
-                                ? Colors.white
-                                : Theme.of(context).colorScheme.primary,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: bright
-                                  ? Colors.black.withValues(alpha: .4)
-                                  : Colors.white,
-                              width: 1.2,
-                            ),
+                    clipBehavior: Clip.none,
+                    children: [
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: compact ? 3 : 5,
+                          thumbShape: RoundSliderThumbShape(
+                            enabledThumbRadius: compact ? 4 : 5,
+                          ),
+                          overlayShape: RoundSliderOverlayShape(
+                            overlayRadius: compact ? 10 : 14,
+                          ),
+                          activeTrackColor: bright
+                              ? Colors.white.withValues(alpha: .86)
+                              : Theme.of(context).colorScheme.primary,
+                          inactiveTrackColor: bright
+                              ? Colors.white.withValues(alpha: .25)
+                              : Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                          thumbColor: Colors.white,
+                        ),
+                        child: Slider(
+                          value: value,
+                          max: max,
+                          onChanged: (value) => player.previewSeek(
+                            Duration(milliseconds: value.round()),
+                          ),
+                          onChangeEnd: (value) => player.seek(
+                            Duration(milliseconds: value.round()),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 2 : 4),
-          child: Row(
-            children: [
-              Text(
-                formatDuration(position),
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: compact ? 12 : null,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                switch (player.netEaseTrialDuration) {
-                  final trial? when trial > Duration.zero =>
-                    '仅试听 ${formatDuration(trial)}',
-                  _? => '仅试听',
-                  null => formatDuration(player.duration),
+                      if (climaxFraction != null)
+                        // 用 Stack 的 Alignment 定位垂直方向，而不是写死 top 值：
+                        // Slider 的实际高度随主题 / 紧凑档变化，硬编码会错位（手表上会跑到轨道下方）。
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left:
+                                  thumbRadius +
+                                  climaxFraction * (width - 2 * thumbRadius) -
+                                  dotSize / 2,
+                            ),
+                            child: IgnorePointer(
+                              child: Container(
+                                width: dotSize,
+                                height: dotSize,
+                                decoration: BoxDecoration(
+                                  color: bright
+                                      ? Colors.white
+                                      : Theme.of(context).colorScheme.primary,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: bright
+                                        ? Colors.black.withValues(alpha: .4)
+                                        : Colors.white,
+                                    width: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
                 },
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: compact ? 12 : null,
+              ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 2 : 4),
+                child: Row(
+                  children: [
+                    Text(
+                      formatDuration(position),
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: compact ? 12 : null,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      switch (player.netEaseTrialDuration) {
+                        final trial? when trial > Duration.zero =>
+                          '仅试听 ${formatDuration(trial)}',
+                        _? => '仅试听',
+                        null => formatDuration(player.duration),
+                      },
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: compact ? 12 : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
-          ),
-        ),
-      ],
-    );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -3031,19 +3207,31 @@ class _ControlsState extends State<_Controls> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = widget.compactOverride || constraints.maxWidth < 360;
-        final dense = widget.denseOverride;
+        final dense = widget.denseOverride || constraints.maxWidth < 272;
         // 超大按钮仅在车机模式开启时使用，普通横屏用标准尺寸。
         final isCar = isLandscape && ThemeController.instance.carModeEnabled;
-        final edgeButtonSize = dense ? 34.0 : (isCar ? 56.0 : (compact ? 40.0 : 44.0));
-        final edgeIconSize = dense ? 21.0 : (isCar ? 34.0 : (compact ? 24.0 : 27.0));
-        final skipButtonSize = dense ? 42.0 : (isCar ? 72.0 : (compact ? 50.0 : 56.0));
-        final skipIconSize = dense ? 33.0 : (isCar ? 54.0 : (compact ? 40.0 : 46.0));
-        final playButtonSize = dense ? 58.0 : (isCar ? 96.0 : (compact ? 72.0 : 82.0));
-        final playIconSize = dense ? 46.0 : (isCar ? 72.0 : (compact ? 56.0 : 64.0));
+        final edgeButtonSize = dense
+            ? 34.0
+            : (isCar ? 56.0 : (compact ? 40.0 : 44.0));
+        final edgeIconSize = dense
+            ? 21.0
+            : (isCar ? 34.0 : (compact ? 24.0 : 27.0));
+        final skipButtonSize = dense
+            ? 42.0
+            : (isCar ? 72.0 : (compact ? 50.0 : 56.0));
+        final skipIconSize = dense
+            ? 33.0
+            : (isCar ? 54.0 : (compact ? 40.0 : 46.0));
+        final playButtonSize = dense
+            ? 58.0
+            : (isCar ? 96.0 : (compact ? 72.0 : 82.0));
+        final playIconSize = dense
+            ? 46.0
+            : (isCar ? 72.0 : (compact ? 56.0 : 64.0));
         final gap = dense ? 3.0 : (isCar ? 24.0 : (compact ? 5.0 : 9.0));
 
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        final controls = Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox.square(
               dimension: edgeButtonSize,
@@ -3130,6 +3318,8 @@ class _ControlsState extends State<_Controls> {
             ),
           ],
         );
+        // 车机分栏或窄屏的可用宽度可能小于五键总宽，统一等比缩小。
+        return FittedBox(fit: BoxFit.scaleDown, child: controls);
       },
     );
   }
