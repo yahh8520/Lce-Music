@@ -555,6 +555,24 @@ void main() {
     expect(handler.automaticPlays, 0);
   });
 
+  test('蓝牙通话通道切换不触发媒体设备断开暂停', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await player.play();
+    final phone = AudioDevice(
+      id: 'phone',
+      name: 'Phone',
+      isInput: true,
+      isOutput: true,
+      // ignore: experimental_member_use
+      type: AudioDeviceType.bluetoothSco,
+    );
+    session.devices.add({phone});
+    await Future<void>.delayed(Duration.zero);
+    session.devices.add({});
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
   test(
     'Android mixing releases focus and still pauses when headphones disconnect',
     () async {
@@ -1238,6 +1256,11 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
     final homePlayer = _HomePlayer(autoPlayOnStartupEnabled: autoPlay);
     api.daily = Completer<DailyRecommend>();
+    // 虚拟时钟下不等待真实磁盘，使用内存偏好读取首页缓存。
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => null,
+    );
     final cache = CacheService();
     final auth = AuthController(api, cache)..isRestoring = false;
     final theme = ThemeController();

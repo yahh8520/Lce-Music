@@ -12,12 +12,17 @@ import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/shuffle_cycle.dart';
+import '../core/lyric_timeline.dart';
+import '../models/playback_state.dart';
+import '../services/playback_state_store.dart';
 import '../models/music_models.dart';
 import '../models/playback_feedback.dart';
 import '../services/audio_effects_service.dart';
 import '../services/cache_service.dart';
 import '../services/cover_service.dart';
 import '../services/desktop_lyrics_service.dart';
+import '../services/quality_policy.dart';
+import '../services/url_warm_cache.dart';
 import '../services/music_api.dart';
 import '../services/local_lyrics_service.dart';
 import '../services/music_audio_handler.dart';
@@ -29,139 +34,7 @@ import '../services/netease_image_provider.dart';
 import 'download_controller.dart';
 import 'local_music_controller.dart';
 
-enum PlaybackMode { playlistLoop, shuffle, singleLoop }
-
-/// 播放队列的来源（歌单 / 专辑）。
-///
-/// 只持久化队列本身不够：进程被系统回收时快照可能缺失或残缺，重启后队列
-/// 退化成单曲，点「下一首」看起来毫无反应。记住来源后，恢复时发现队列
-/// 不完整就能按来源重新拉一遍，保证切歌始终在原来的歌单里进行。
-class QueueOrigin {
-  const QueueOrigin({required this.kind, required this.id, this.title});
-
-  const QueueOrigin.playlist({required String id, String? title})
-    : this(kind: 'playlist', id: id, title: title);
-
-  const QueueOrigin.album({required String id, String? title})
-    : this(kind: 'album', id: id, title: title);
-
-  /// 排行榜来源：重启后可重新拉取整榜，保证「下一首」仍在榜内。
-  const QueueOrigin.rank({required String id, String? title})
-    : this(kind: 'rank', id: id, title: title);
-
-  final String kind;
-  final String id;
-  final String? title;
-
-  bool get isAlbum => kind == 'album';
-
-  bool get isRank => kind == 'rank';
-
-  Map<String, dynamic> toJson() => {
-    'kind': kind,
-    'id': id,
-    if (title != null) 'title': title,
-  };
-
-  static QueueOrigin? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final map = asMap(value);
-    final kind = asString(map['kind']);
-    final id = asString(map['id']);
-    if (kind == null || id == null || id.isEmpty) return null;
-    return QueueOrigin(kind: kind, id: id, title: asString(map['title']));
-  }
-}
-
-/// 解析磁盘上保存的播放进度。
-///
-/// 新格式是 `{"hash": "...", "ms": 12345}`，只有 hash 与 [songHash] 一致
-/// 才采用，避免把上一首的位置套到新歌上；旧格式是纯 int 毫秒值，直接兼容。
-/// 返回 null 表示没有可用进度。
-Duration? parseSavedPosition(Object? raw, String? songHash) {
-  if (raw is int) {
-    return raw > 0 ? Duration(milliseconds: raw) : null;
-  }
-  if (raw is! String || raw.isEmpty) return null;
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) return null;
-    final hash = asString(decoded['hash']);
-    final ms = asInt(decoded['ms']);
-    if (ms == null || ms <= 0) return null;
-    if (songHash != null && songHash.isNotEmpty && hash != songHash) {
-      return null;
-    }
-    return Duration(milliseconds: ms);
-  } catch (_) {
-    return null;
-  }
-}
-
-/// 生成要落盘的播放进度记录（JSON 字符串）。
-///
-/// 返回 `null` 表示「保持磁盘上已有记录不变，不要改写」。
-///
-/// 恢复播放后音源还没加载完成时，[loadedSongHash] 为空，此时
-/// [playerPosition] 通常是 0（恢复进度还没 seek 到引擎上）。若照写，退到后台
-/// 的立即落盘就会把磁盘里恢复出来的进度（例如 120 秒）抹成 0。
-/// 因此：音源已加载时按实际加载的歌曲写实时位置；音源未加载但有待应用的
-/// [pendingResume] 时写回该恢复进度；否则不改写磁盘。
-String? resolvePositionRecord({
-  required String? currentSongHash,
-  required String? loadedSongHash,
-  required Duration playerPosition,
-  Duration? pendingResume,
-}) {
-  final hasSource = loadedSongHash != null && loadedSongHash.isNotEmpty;
-  if (hasSource) {
-    return jsonEncode({
-      'hash': loadedSongHash,
-      'ms': playerPosition.inMilliseconds,
-    });
-  }
-  if (currentSongHash == null || currentSongHash.isEmpty) return null;
-  if (pendingResume != null && pendingResume > Duration.zero) {
-    return jsonEncode({
-      'hash': currentSongHash,
-      'ms': pendingResume.inMilliseconds,
-    });
-  }
-  // 没有可用进度可写：保留磁盘原值，避免用 0 覆盖，也不要误删。
-  return null;
-}
-
-/// 合并「按来源重建的队列」与重建期间用户手动插入的歌曲。
-///
-/// 后台按来源拉完整歌单时，用户可能已用「下一首播放」插入了歌曲。直接用
-/// [rebuilt] 覆盖 [currentQueue] 会把这些歌弄丢。这里以 [rebuilt] 为骨架，
-/// 把 [currentQueue] 相对 [originalQueue] 新增、且 [rebuilt] 不含的歌曲，
-/// 按原顺序插回当前歌曲之后。
-List<Song> mergeRebuiltQueue({
-  required List<Song> originalQueue,
-  required List<Song> currentQueue,
-  required List<Song> rebuilt,
-  required Song currentSong,
-}) {
-  String id(Song song) => song.hash.isNotEmpty ? song.hash : song.id;
-  final currentId = id(currentSong);
-  final originalIds = originalQueue.map(id).toSet();
-  final rebuiltIds = rebuilt.map(id).toSet();
-  final insertions = currentQueue
-      .where(
-        (song) =>
-            !originalIds.contains(id(song)) && !rebuiltIds.contains(id(song)),
-      )
-      .toList();
-  if (insertions.isEmpty) return rebuilt;
-
-  final result = List<Song>.of(rebuilt);
-  final currentIndex = result.indexWhere((song) => id(song) == currentId);
-  final base = currentIndex < 0 ? 0 : currentIndex + 1;
-  final insertAt = base > result.length ? result.length : base;
-  result.insertAll(insertAt, insertions);
-  return result;
-}
+export '../models/playback_state.dart';
 
 class AudioEffectPreset {
   const AudioEffectPreset({required this.name, required this.levels});
@@ -187,6 +60,9 @@ class PlayerController extends ChangeNotifier {
       'settings.desktop_lyrics_enabled';
   static const _desktopLyricsSettingsKey = 'settings.desktop_lyrics_settings';
   static const _smartQualitySettingKey = 'settings.smart_quality_enabled';
+  static const _adaptiveKey = 'settings.adaptive_quality_enabled';
+  static const _bluetoothQualityKey = 'settings.allow_lossless_on_bluetooth';
+  static const _downloadKey = 'settings.download_quality';
   static const _autoPlayOnStartupSettingKey = 'settings.auto_play_on_startup';
   static const _resumeLastPlaylistOnStartupSettingKey =
       'settings.resume_last_playlist_on_startup';
@@ -201,17 +77,6 @@ class PlayerController extends ChangeNotifier {
   static const _keepScreenOnSettingKey = 'settings.keep_screen_on';
   static const _lyricBlurSettingKey = 'settings.lyric_blur_enabled';
   static const _playerGameEnabledSettingKey = 'settings.player_game_enabled';
-  static const _queueKey = 'playback.queue';
-  static const _currentSongKey = 'playback.current_song';
-  static const _currentPositionKey = 'playback.current_position';
-  static const _playbackModeKey = 'playback.mode';
-
-  /// 播放状态快照（队列 + 当前歌曲 + 播放模式一次写入）。
-  ///
-  /// 旧实现把这几个字段拆成多次 `setString` 写入，进程在两次写入之间被杀
-  /// 就会出现「当前歌曲已保存、队列没保存」的残缺状态：重启后只剩一首歌，
-  /// 点「下一首」永远原地不动，必须重新进歌单点播才能恢复。
-  static const _stateKey = 'playback.state_snapshot';
   static const _queueSaveDebounceMs = 500;
   static const _positionSaveInterval = Duration(seconds: 5);
   static const _listenTimeReportInterval = Duration(minutes: 5);
@@ -261,6 +126,7 @@ class PlayerController extends ChangeNotifier {
     this._api,
     this._audioHandler, {
     Future<AudioSession> Function()? audioSessionProvider,
+    this.sourceChangeCeilingOverride,
   }) : _audioSessionProvider =
            audioSessionProvider ?? (() => AudioSession.instance) {
     final settingsRestore = _restoreSettings();
@@ -278,6 +144,16 @@ class PlayerController extends ChangeNotifier {
         _setPositionBase(value, playing: isPlaying);
       }
       _maybeCompleteFromPosition(value);
+      // 直链只缓存 90 秒，临近曲尾再预取。高频进度回调只检查时间和请求序号。
+      if (_prefetchSerial != _playRequestSerial &&
+          !_isChangingSource &&
+          isPlaying &&
+          value >= const Duration(seconds: 15) &&
+          duration > value &&
+          duration - value <= const Duration(seconds: 35)) {
+        _prefetchSerial = _playRequestSerial;
+        unawaited(_prefetchNext());
+      }
       _maybeStopClimaxPreview(value);
       _maybeSyncDesktopLyricFromPosition();
       _syncSuperLyricFromPosition();
@@ -320,6 +196,8 @@ class PlayerController extends ChangeNotifier {
     ) {
       if (state == ProcessingState.completed) {
         _maybeHandleNativeCompletion();
+      } else {
+        _completionConsumed = false;
       }
     });
     _androidAudioSessionSub = audioPlayer.androidAudioSessionIdStream.listen((
@@ -400,11 +278,14 @@ class PlayerController extends ChangeNotifier {
   /// 上一次写入本地听歌统计的累计时长（用于增量落盘）。
   Duration _lastStatsFlush = Duration.zero;
   bool _isReportingListenTime = false;
+  int _gradeLedgerSeconds = 0;
+  String? _gradeLedgerSession;
   int _seekSerial = 0;
   bool _isSeeking = false;
   bool _isScrubbing = false;
   int? _handlingCompletionRequest;
   int _playRequestSerial = 0;
+  int get playRequestSerial => _playRequestSerial;
 
   /// 队列重建代次。
   ///
@@ -419,6 +300,8 @@ class PlayerController extends ChangeNotifier {
   bool _isLoadingPersonalFm = false;
   int _personalFmRequestSerial = 0;
   int? _completedPlayRequest;
+  // 原生引擎在换曲后可能仍返回上一轮 completed，离开此状态才允许再次消费。
+  bool _completionConsumed = false;
   bool _isAppForeground = true;
   bool _desktopLyricsPreviewVisible = false;
   Timer? _desktopLyricsPauseTimer;
@@ -466,7 +349,12 @@ class PlayerController extends ChangeNotifier {
     return time.isNegative ? Duration.zero : time;
   }
 
-  Future<void> seekToLyric(Duration time) => seek(time + _lyricOffset);
+  Duration lyricSeekTarget(Duration time) {
+    final target = time + _lyricOffset;
+    return target.isNegative ? Duration.zero : target;
+  }
+
+  Future<void> seekToLyric(Duration time) => seek(lyricSeekTarget(time));
 
   String? get _lyricOffsetKey {
     final song = currentSong;
@@ -525,6 +413,26 @@ class PlayerController extends ChangeNotifier {
   bool lyricBlurEnabled = false;
   bool playerGameEnabled = true;
   AudioQuality audioQuality = AudioQuality.standard;
+  AudioQuality? _downloadQuality;
+  AudioQuality get downloadQuality => _downloadQuality ?? audioQuality;
+  bool adaptiveQualityEnabled = false;
+  bool allowLosslessOnBluetooth = false;
+  String currentActualQualityLabel = '';
+  String? qualityAdjustmentNote;
+  final _warmCache = UrlWarmCache();
+  int _prefetchSerial = -1;
+  final _qualityMemory = <String, AudioQuality>{};
+  int _accountEpoch = 0;
+
+  void invalidateAccountRequests() {
+    _accountEpoch++;
+    _personalFmRequestSerial++;
+    _isLoadingPersonalFm = false;
+    _isPersonalFmActive = false;
+    _warmCache.clear();
+    _qualityMemory.clear();
+    _resetListeningTimeTracker();
+  }
 
   bool get isPersonalFmActive => _isPersonalFmActive;
 
@@ -534,7 +442,10 @@ class PlayerController extends ChangeNotifier {
   bool smartQualityEnabled = false;
   bool autoPlayOnStartupEnabled = false;
   bool get canAutoPlayOnStartup =>
-      autoPlayOnStartupEnabled && _playbackIntentSerial == 0 && !isPlaying;
+      autoPlayOnStartupEnabled &&
+      !_resumeBlockedByDisconnect &&
+      _playbackIntentSerial == 0 &&
+      !isPlaying;
   bool resumeLastPlaylistOnStartupEnabled = false;
   double playbackSpeed = 1.0;
   bool equalizerEnabled = false;
@@ -686,21 +597,7 @@ class PlayerController extends ChangeNotifier {
     return -1;
   }
 
-  int get activeLyricIndex {
-    if (lyrics.isEmpty) {
-      return -1;
-    }
-    final time = lyricPosition;
-    var index = 0;
-    for (var i = 0; i < lyrics.length; i++) {
-      if (time >= lyrics[i].time) {
-        index = i;
-      } else {
-        break;
-      }
-    }
-    return index;
-  }
+  int get activeLyricIndex => lyricIndexAt(lyrics, lyricPosition);
 
   String get playbackModeLabel {
     return switch (playbackMode) {
@@ -879,6 +776,7 @@ class PlayerController extends ChangeNotifier {
       String url;
       ({String url, AudioQuality quality})? network;
       Duration? trialDuration;
+      String actualLabel = '';
       debugPrint(
         '[Lce Music][playback] request=$requestSerial local-lookup begin',
       );
@@ -914,6 +812,10 @@ class PlayerController extends ChangeNotifier {
         url = playUrl.url;
         network = (url: playUrl.url, quality: quality);
         trialDuration = playUrl.trialDuration;
+        actualLabel = playUrl.actualQualityLabel;
+        if (actualLabel.isEmpty) {
+          actualLabel = playUrl.actualFormat?.toUpperCase() ?? '';
+        }
       }
       if (requestSerial != _playRequestSerial) return;
 
@@ -927,7 +829,7 @@ class PlayerController extends ChangeNotifier {
         debugPrint(
           '[Lce Music][playback] request=$requestSerial source-load begin',
         );
-        await _audioHandler.loadSong(
+        await _loadSongIntoHandler(
           song: song,
           url: url,
           queueSongs: this.queue,
@@ -935,6 +837,10 @@ class PlayerController extends ChangeNotifier {
         );
         if (requestSerial != _playRequestSerial) return;
         loadingSource = false;
+        currentActualQualityLabel = actualLabel;
+        if (local != null || song.source == SongSource.local) {
+          qualityAdjustmentNote = null;
+        }
         _netEaseTrialDuration = trialDuration;
         debugPrint(
           '[Lce Music][playback] request=$requestSerial source-loaded '
@@ -1017,15 +923,114 @@ class PlayerController extends ChangeNotifier {
     _maybeHandleNativeCompletion();
   }
 
+  final Duration? sourceChangeCeilingOverride;
+  static const Duration defaultSourceChangeCeiling = Duration(seconds: 90);
+
+  /// 实际生效的上限，测试可注入更短的值。
+  late final Duration _sourceChangeCeiling =
+      sourceChangeCeilingOverride ?? defaultSourceChangeCeiling;
+
   Future<void> _serializeSourceChange(Future<void> Function() operation) async {
     final previous = _sourceChangeTail;
     final turnCompleted = Completer<void>();
     _sourceChangeTail = turnCompleted.future;
+    // 本轮开始执行时的代数：重置完成后若代数已变，说明已有新一轮切歌开始，
+    // 不得再动播放器状态（否则会把新一轮的成功状态清掉）。
+    //
+    // 必须在 await previous **之后**自增：排在后面的轮次已经创建了 future，
+    // 但还没拿到执行权。若在进入时就自增，排队中的下一轮会让本轮的重置
+    // 永远判定为过期，重置就彻底不会发生了。
+    int? generationAtStart;
     try {
       await previous;
-      await operation();
+      generationAtStart = ++_sourceChangeGeneration;
+      await operation().timeout(_sourceChangeCeiling);
+    } on TimeoutException catch (_) {
+      // 链条必须放行：否则后续每一次切歌都只会排在这一轮后面，永远轮不到。
+      debugPrint(
+        '[Lce Music][playback] source change exceeded '
+        '${_sourceChangeCeiling.inSeconds}s ceiling, releasing queue',
+      );
+      // 必须等重置完成再放行队列：unawaited 的话下一轮切歌会与这里的重置
+      // 交错，旧重置随后完成时还会把 _sourceSong 清空，覆盖新一轮的成功状态。
+      await _resetWedgedAudioPlatform(expectedGeneration: generationAtStart);
+      rethrow;
     } finally {
       turnCompleted.complete();
+    }
+  }
+
+  /// 音源切换的代数：每进入一轮串行操作自增。
+  ///
+  /// 用于判断「超时后的重置」是否还应该生效 —— 如果期间已经开始了新一轮
+  /// 切歌，旧重置必须放弃，否则会覆盖新请求的状态。
+  int _sourceChangeGeneration = 0;
+
+  bool _isResettingPlatform = false;
+
+  /// 重建卡死的原生播放器。
+  ///
+  /// 只在音源切换超时后调用：此时原生播放器多半停在 WinRT 的 `Opening` 状态，
+  /// 不重建的话后续请求会继续卡在同一个死状态上。
+  ///
+  /// [expectedGeneration] 是发起重置时的代数。恢复动作本身有超时上限，
+  /// 期间若新一轮切歌已经开始（代数已变），本次重置直接放弃，不触碰播放器。
+  Future<void> _resetWedgedAudioPlatform({int? expectedGeneration}) async {
+    if (_isResettingPlatform) return;
+    _isResettingPlatform = true;
+    try {
+      // 判定「本次重置是否已过期」：代数变了说明期间已开启新一轮切歌。
+      bool isStale() =>
+          expectedGeneration != null &&
+          _sourceChangeGeneration != expectedGeneration;
+
+      if (isStale()) {
+        debugPrint(
+          '[Lce Music][playback] skip stale reset '
+          '(generation $expectedGeneration -> $_sourceChangeGeneration)',
+        );
+        return;
+      }
+      // handler 侧在 stop() 完成后还会再判一次：重置期间新一轮可能已经
+      // 加载成功，此时不得清空 _sourceSong。
+      final reset = await _audioHandler.resetAudioPlatform(isStale: isStale);
+      debugPrint('[Lce Music][playback] native player reset ok=$reset');
+    } finally {
+      _isResettingPlatform = false;
+    }
+  }
+
+  /// 加载音源；遇到原生播放器卡死时重建播放器并重试一次。
+  ///
+  /// 用户看到的应当是「重新加载了一下就好了」，而不是「必须重启软件」。
+  Future<void> _loadSongIntoHandler({
+    required Song song,
+    required String url,
+    required List<Song> queueSongs,
+    required int queueIndex,
+  }) async {
+    final request = _playRequestSerial;
+    try {
+      await _audioHandler.loadSong(
+        song: song,
+        url: url,
+        queueSongs: queueSongs,
+        queueIndex: queueIndex,
+      );
+    } on SourceSwapTimeoutException {
+      debugPrint(
+        '[Lce Music][playback] source swap timed out for ${song.hash.isEmpty ? song.id : song.hash}, '
+        'rebuilding native player and retrying',
+      );
+      if (request != _playRequestSerial) return;
+      if (!await _audioHandler.resetAudioPlatform()) rethrow;
+      if (request != _playRequestSerial) return;
+      await _audioHandler.loadSong(
+        song: song,
+        url: url,
+        queueSongs: queueSongs,
+        queueIndex: queueIndex,
+      );
     }
   }
 
@@ -1155,11 +1160,100 @@ class PlayerController extends ChangeNotifier {
   /// - 网易云歌曲走 [MusicApi.netEaseSongUrl]
   /// - 其它歌曲走 [MusicApi.songUrl]，开启智能音质时在网络请求失败
   ///   或返回空地址时自动降级重试（lossless -> high -> standard）。
+  // 只对网络播放降档。已下载文件、手动切换和下载任务不受影响。
+  Future<QualityDecision> _qualityDecision(AudioQuality requested) async {
+    var network = QualityNetworkKind.unknown;
+    if (adaptiveQualityEnabled &&
+        requested == AudioQuality.lossless &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final mobile = await const MethodChannel('lce_music/network')
+            .invokeMethod<bool>('mobile')
+            .timeout(const Duration(milliseconds: 400));
+        if (mobile == true) network = QualityNetworkKind.mobile;
+      } catch (_) {
+        // 无法确认网络类型时保留用户的档位。
+      }
+    }
+    final bluetooth =
+        _previousDevices?.any(
+          (d) =>
+              d.isOutput &&
+              // ignore: experimental_member_use
+              (d.type == AudioDeviceType.bluetoothA2dp ||
+                  // ignore: experimental_member_use
+                  d.type == AudioDeviceType.bluetoothLe),
+        ) ??
+        false;
+    return decideQuality(
+      requested: requested,
+      network: network,
+      bluetoothOutput: bluetooth,
+      adaptiveEnabled: adaptiveQualityEnabled,
+      allowLosslessOnBluetooth: allowLosslessOnBluetooth,
+    );
+  }
+
+  // 预取只解析可预测的下一首地址，不提前消费随机轮次或下载音频。
+  Future<void> _prefetchNext() async {
+    Song? candidate() {
+      if (playbackMode != PlaybackMode.playlistLoop ||
+          _isPersonalFmActive ||
+          queue.length < 2) {
+        return null;
+      }
+      final index = currentIndex;
+      return index < 0 ? null : queue[(index + 1) % queue.length];
+    }
+
+    final next = candidate();
+    if (next == null ||
+        next.source != SongSource.kugou ||
+        next.isCloudDrive ||
+        next.hash.isEmpty) {
+      return;
+    }
+    final epoch = _accountEpoch;
+    final request = _playRequestSerial;
+    final preferred = audioQuality;
+    bool valid() =>
+        epoch == _accountEpoch &&
+        request == _playRequestSerial &&
+        preferred == audioQuality &&
+        identical(next, candidate());
+    try {
+      final quality = (await _qualityDecision(preferred)).effective;
+      if (!valid() ||
+          await downloadController?.localPathFor(next, quality) != null ||
+          !valid()) {
+        return;
+      }
+      final resolved = await _api.songUrl(next, quality: quality);
+      if (valid() && resolved.trialDuration == null) {
+        _warmCache.store(_songIdentity(next), quality, resolved);
+      }
+    } catch (_) {
+      // 预取失败时，实际点歌仍按正常流程重新解析。
+    }
+  }
+
   Future<(PlayUrl, AudioQuality)> _resolvePlayUrl(
     Song song, {
     AudioQuality? requestedQuality,
   }) async {
-    var quality = requestedQuality ?? audioQuality;
+    final serial = _playRequestSerial;
+    final decision = requestedQuality == null
+        ? await _qualityDecision(audioQuality)
+        : QualityDecision(
+            requested: requestedQuality,
+            effective: requestedQuality,
+          );
+    if (serial != _playRequestSerial) {
+      return (PlayUrl(url: '', hash: song.hash), decision.effective);
+    }
+    qualityAdjustmentNote = decision.note;
+    var quality = decision.effective;
     if (song.source == SongSource.local) {
       return (PlayUrl(url: song.id, hash: song.hash), quality);
     }
@@ -1172,18 +1266,35 @@ class PlayerController extends ChangeNotifier {
 
     // 手动切换音质只请求指定档位。自动降级时将成功档位和地址一起交给缓存。
     final canFallback = requestedQuality == null && smartQualityEnabled;
+    final key = '${_songIdentity(song)}:${quality.apiValue}';
+    if (canFallback) quality = _qualityMemory[key] ?? quality;
     final requestSerial = _playRequestSerial;
     while (true) {
       final fallback = canFallback ? _nextLowerQuality(quality) : null;
       try {
-        final playUrl = await _api.songUrl(
-          song,
-          quality: quality,
-          hashOnly: _isPersonalFmActive,
-        );
+        final warm = requestedQuality == null && !_isPersonalFmActive
+            ? _warmCache.take(_songIdentity(song), quality)
+            : null;
+        final playUrl =
+            warm ??
+            await _api.songUrl(
+              song,
+              quality: quality,
+              hashOnly: _isPersonalFmActive,
+            );
         if (playUrl.url.isNotEmpty ||
             fallback == null ||
             requestSerial != _playRequestSerial) {
+          if (requestSerial == _playRequestSerial &&
+              canFallback &&
+              playUrl.url.isNotEmpty &&
+              quality != decision.effective) {
+            if (_qualityMemory.length >= 64) {
+              _qualityMemory.remove(_qualityMemory.keys.first);
+            }
+            _qualityMemory[key] = quality;
+            qualityAdjustmentNote = '原音质不可用，已切换到${quality.badge}';
+          }
           return (playUrl, quality);
         }
       } catch (_) {
@@ -1384,6 +1495,8 @@ class PlayerController extends ChangeNotifier {
 
     final requestSerial = _playRequestSerial;
     audioQuality = quality;
+    _qualityMemory.clear();
+    _warmCache.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_audioQualitySettingKey, quality.apiValue);
     notifyListeners();
@@ -1397,9 +1510,37 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 开关音质智能切换（播放失败时自动降级重试）。
+  Future<void> setDownloadQuality(AudioQuality value) async {
+    _downloadQuality = value;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setString(
+      _downloadKey,
+      value.apiValue,
+    );
+  }
+
+  Future<void> setAdaptiveQualityEnabled(bool enabled) async {
+    adaptiveQualityEnabled = enabled;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool(
+      _adaptiveKey,
+      enabled,
+    );
+  }
+
+  Future<void> setAllowLosslessOnBluetooth(bool enabled) async {
+    allowLosslessOnBluetooth = enabled;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool(
+      _bluetoothQualityKey,
+      enabled,
+    );
+  }
+
   Future<void> setSmartQualityEnabled(bool enabled) async {
     if (smartQualityEnabled == enabled) return;
     smartQualityEnabled = enabled;
+    _qualityMemory.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_smartQualitySettingKey, enabled);
     notifyListeners();
@@ -1464,6 +1605,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> setAutoPauseOnDeviceDisconnect(bool enabled) async {
     if (autoPauseOnDeviceDisconnect == enabled) return;
     autoPauseOnDeviceDisconnect = enabled;
+    if (!enabled) _setDisconnectHold(false);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoPauseOnDeviceDisconnectSettingKey, enabled);
     notifyListeners();
@@ -1955,6 +2097,7 @@ class PlayerController extends ChangeNotifier {
 
   void _maybeHandleNativeCompletion() {
     if (audioPlayer.processingState == ProcessingState.completed) {
+      if (_completionConsumed) return;
       unawaited(_handleCompleted());
     }
   }
@@ -1971,6 +2114,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _handleCompleted() async {
     if (!_canHandleCompletion) return;
+    _completionConsumed = true;
     final requestSerial = _playRequestSerial;
     final completedSong = currentSong;
     _handlingCompletionRequest = requestSerial;
@@ -2158,6 +2302,7 @@ class PlayerController extends ChangeNotifier {
       String url;
       String? networkUrl;
       Duration? trialDuration;
+      String actualLabel = '';
       final local = await downloadController?.localPathFor(song, quality);
       if (requestSerial != _playRequestSerial) return;
       if (local != null) {
@@ -2176,16 +2321,24 @@ class PlayerController extends ChangeNotifier {
         url = playUrl.url;
         networkUrl = playUrl.url;
         trialDuration = playUrl.trialDuration;
+        actualLabel = playUrl.actualQualityLabel;
+        if (actualLabel.isEmpty) {
+          actualLabel = playUrl.actualFormat?.toUpperCase() ?? '';
+        }
       }
       await _serializeSourceChange(() async {
         if (requestSerial != _playRequestSerial) return;
-        await _audioHandler.loadSong(
+        await _loadSongIntoHandler(
           song: song,
           url: url,
           queueSongs: queue,
           queueIndex: currentIndex,
         );
         if (requestSerial != _playRequestSerial) return;
+        currentActualQualityLabel = actualLabel;
+        if (local != null || song.source == SongSource.local) {
+          qualityAdjustmentNote = null;
+        }
         _netEaseTrialDuration = trialDuration;
         if (targetPosition > Duration.zero) {
           await _audioHandler.seek(_sourceResumePosition(targetPosition));
@@ -2298,38 +2451,39 @@ class PlayerController extends ChangeNotifier {
           _scheduleAutomaticResume(const Duration(milliseconds: 500));
         }
       });
-      _previousDevices = await session.getDevices();
+      try {
+        _previousDevices = await session.getDevices();
+      } catch (_) {
+        // 枚举不可用时仍监听 noisy 和设备流。
+        _previousDevices = null;
+      }
+      if (_previousDevices?.any(_isHeadsetOrCarOutput) == true) {
+        _setDisconnectHold(false);
+      }
       _devicesSub = session.devicesStream.listen((devices) {
-        if (_previousDevices != null) {
-          final previousDevices = _previousDevices!;
-          final hasNewAudioDevice = devices
-              .difference(previousDevices)
-              .any(_isHeadsetOrCarDevice);
-          // audio_session 仅在持有焦点时订阅 noisy。混播时改用设备断开事件。
-          if (_mixesAndroidAudio &&
-              autoPauseOnDeviceDisconnect &&
-              !devices.any(_isHeadsetOrCarOutput) &&
-              previousDevices.any(_isHeadsetOrCarOutput)) {
-            _pauseOnAudioDeviceDisconnect();
-          }
-
-          if (hasNewAudioDevice) {
-            if (autoPlayOnDeviceConnected &&
-                currentSong != null &&
-                !audioPlayer.playing &&
-                !_isAudioInterrupted) {
-              _resumeBlockedByDisconnect = false;
-              _scheduleAutomaticResume(const Duration(milliseconds: 500));
-            }
-            if (hasNewAudioDevice) {
-              // 车机刚建立连接时接收端可能尚未注册完成：先主动刷新一次，
-              // 再延迟补发一次，避免第二次连接后一直收不到歌词（#161）。
-              _announceBluetoothLyrics();
-              _scheduleBluetoothLyricsAnnouncement();
-            }
-          }
-        }
+        final previous = _previousDevices;
         _previousDevices = devices;
+        if (previous == null) return;
+        final external = devices.any(_isHeadsetOrCarOutput);
+        if (!external &&
+            previous.any(_isHeadsetOrCarOutput) &&
+            autoPauseOnDeviceDisconnect) {
+          _pauseOnAudioDeviceDisconnect();
+          return;
+        }
+        // 仅连接电话通道（SCO）并不意味着媒体已经离开扬声器。
+        if (!devices.difference(previous).any(_isHeadsetOrCarOutput)) return;
+        if (autoPlayOnDeviceConnected &&
+            currentSong != null &&
+            !audioPlayer.playing &&
+            !_isAudioInterrupted) {
+          _scheduleAutomaticResume(
+            const Duration(milliseconds: 500),
+            onDeviceConnect: true,
+          );
+        }
+        _announceBluetoothLyrics();
+        _scheduleBluetoothLyricsAnnouncement();
       });
     } catch (_) {
       // AudioSession not available on this platform
@@ -2343,7 +2497,11 @@ class PlayerController extends ChangeNotifier {
         // ignore: experimental_member_use
         type == AudioDeviceType.bluetoothLe ||
         // ignore: experimental_member_use
-        type == AudioDeviceType.bluetoothSco ||
+        type == AudioDeviceType.usbAudio ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.hearingAid ||
+        // ignore: experimental_member_use
+        type == AudioDeviceType.airPlay ||
         // ignore: experimental_member_use
         type == AudioDeviceType.wiredHeadset ||
         // ignore: experimental_member_use
@@ -2355,8 +2513,20 @@ class PlayerController extends ChangeNotifier {
   bool _isHeadsetOrCarOutput(AudioDevice device) =>
       device.isOutput && _isHeadsetOrCarDevice(device);
 
+  static const _disconnectHoldKey = 'playback.disconnected';
+  void _setDisconnectHold(bool hold) {
+    if (_resumeBlockedByDisconnect == hold) return;
+    _resumeBlockedByDisconnect = hold;
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) async {
+        await prefs.setBool(_disconnectHoldKey, _resumeBlockedByDisconnect);
+      }),
+    );
+  }
+
   void _pauseOnAudioDeviceDisconnect() {
-    _resumeBlockedByDisconnect = true;
+    if (_resumeBlockedByDisconnect && !audioPlayer.playing) return;
+    _setDisconnectHold(true);
     _cancelAutomaticResume();
     _restoreDuckedVolume();
     // 即使来电已经暂停，也要撤销正在启动的播放请求。
@@ -2373,7 +2543,7 @@ class PlayerController extends ChangeNotifier {
 
   void _handleManualPlay() {
     _cancelAutomaticResume();
-    _resumeBlockedByDisconnect = false;
+    _setDisconnectHold(false);
     if (supportsConcurrentAudio && _interruptionRequiresPause) {
       _clearAudioInterruption();
     } else {
@@ -2425,6 +2595,7 @@ class PlayerController extends ChangeNotifier {
 
   void _scheduleAutomaticResume(
     Duration delay, {
+    bool onDeviceConnect = false,
     bool allowDuringInterruption = false,
   }) {
     _autoResumeTimer?.cancel();
@@ -2432,8 +2603,19 @@ class PlayerController extends ChangeNotifier {
     final intentSerial = _playbackIntentSerial;
     _autoResumeTimer = Timer(delay, () async {
       await _audioSessionReady;
-      if (serial != _autoResumeSerial ||
-          _resumeBlockedByDisconnect ||
+      if (serial != _autoResumeSerial) return;
+      if (onDeviceConnect) {
+        if (!autoPlayOnDeviceConnected ||
+            _previousDevices?.any(_isHeadsetOrCarOutput) != true) {
+          return;
+        }
+        _setDisconnectHold(false);
+      } else if (!allowDuringInterruption &&
+          audioInterruptionEnabled &&
+          !autoResumeAfterInterruption) {
+        return;
+      }
+      if (_resumeBlockedByDisconnect ||
           (_isAudioInterrupted && !allowDuringInterruption) ||
           audioPlayer.playing ||
           isPreparing ||
@@ -2687,7 +2869,10 @@ class PlayerController extends ChangeNotifier {
         .where((text) => text.trim().isNotEmpty)
         .take(DesktopLyricsSettings.maxDisplayLines - 1)
         .toList();
-    _desktopLyrics.updateLyrics(current: lyrics[index].text, upcoming: upcoming);
+    _desktopLyrics.updateLyrics(
+      current: lyrics[index].text,
+      upcoming: upcoming,
+    );
   }
 
   void _syncDesktopPlayState() {
@@ -2915,28 +3100,8 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Duration? _estimatedLineDuration(int index) {
-    if (index < 0 || index >= lyrics.length) {
-      return null;
-    }
-    final explicit = lyrics[index].duration;
-    if (explicit != null && explicit > Duration.zero) {
-      return explicit;
-    }
-    if (index + 1 < lyrics.length) {
-      final nextDuration = lyrics[index + 1].time - lyrics[index].time;
-      if (nextDuration > Duration.zero) {
-        return nextDuration;
-      }
-    }
-    if (duration > lyrics[index].time) {
-      final tailDuration = duration - lyrics[index].time;
-      if (tailDuration > Duration.zero) {
-        return tailDuration;
-      }
-    }
-    return null;
-  }
+  Duration? _estimatedLineDuration(int index) =>
+      lyricDurationAt(lyrics, index, duration);
 
   Future<void> updateDesktopLyricsSettings(
     DesktopLyricsSettings settings,
@@ -3103,6 +3268,12 @@ class PlayerController extends ChangeNotifier {
     );
     smartQualityEnabled =
         prefs.getBool(_smartQualitySettingKey) ?? smartQualityEnabled;
+    adaptiveQualityEnabled = prefs.getBool(_adaptiveKey) ?? false;
+    allowLosslessOnBluetooth = prefs.getBool(_bluetoothQualityKey) ?? false;
+    final downloadValue = prefs.getString(_downloadKey);
+    if (downloadValue != null) {
+      _downloadQuality = AudioQuality.fromApiValue(downloadValue);
+    }
     autoPlayOnStartupEnabled =
         prefs.getBool(_autoPlayOnStartupSettingKey) ?? autoPlayOnStartupEnabled;
     resumeLastPlaylistOnStartupEnabled =
@@ -3132,6 +3303,9 @@ class PlayerController extends ChangeNotifier {
     autoPauseOnDeviceDisconnect =
         prefs.getBool(_autoPauseOnDeviceDisconnectSettingKey) ??
         autoPauseOnDeviceDisconnect;
+    if (_playbackIntentSerial == 0 && autoPauseOnDeviceDisconnect) {
+      _resumeBlockedByDisconnect = prefs.getBool(_disconnectHoldKey) ?? false;
+    }
     volumeNormalizationEnabled =
         prefs.getBool(_volumeNormalizationEnabledSettingKey) ??
         volumeNormalizationEnabled;
@@ -3325,6 +3499,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _resetListeningTimeTracker() {
+    _gradeLedgerSeconds = 0;
+    _gradeLedgerSession = null;
     _listenTimeStartedAt = null;
     _pendingListenTime = Duration.zero;
     _lastStatsFlush = Duration.zero;
@@ -3358,7 +3534,34 @@ class PlayerController extends ChangeNotifier {
       // 先把服务端上报前已累积的本地时长结清，避免上报成功后水位跳变
       // 让后续增量算成负数而丢失。
       await _flushListenStats();
-      await _api.addListeningTime();
+      // 上报模式需要同时传 d_sec（服务端基线累计秒数）与 diff_sec（新增秒数），
+      // 否则接口只会查询听歌等级而不会累加时长。先查询基线再上报。
+      final deltaSeconds = _listenTimeReportInterval.inSeconds;
+      final sessionKey = _api.clientSessionId;
+      final epoch = _accountEpoch;
+      if (_gradeLedgerSession != sessionKey) {
+        _gradeLedgerSeconds = 0;
+        _gradeLedgerSession = sessionKey;
+      }
+      final serverSeconds = await _api.listeningGradeSeconds();
+      if (_accountEpoch != epoch || _api.clientSessionId != sessionKey) return;
+      if (serverSeconds == null) {
+        throw StateError('听歌等级基线无效');
+      }
+      final baseline = serverSeconds > _gradeLedgerSeconds
+          ? serverSeconds
+          : _gradeLedgerSeconds;
+      final accepted = await _api.reportListeningTime(
+        baselineSeconds: baseline,
+        deltaSeconds: deltaSeconds,
+      );
+      if (_accountEpoch != epoch || _api.clientSessionId != sessionKey) return;
+      if (!accepted) {
+        throw StateError(
+          '听歌等级时长上报被服务端拒绝 (d_sec=$baseline, diff_sec=$deltaSeconds)',
+        );
+      }
+      _gradeLedgerSeconds = baseline + deltaSeconds;
       // 本地统计已由 _flushListenStats 独立累计，这里只清算上报水位。
       final stillPlaying = isPlaying && currentSong != null;
       final remainder = _trackedListeningTime() - _listenTimeReportInterval;
@@ -3700,35 +3903,27 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  /// 立即持久化播放队列、当前歌曲和播放模式。
-  ///
-  /// 队列、当前歌曲、播放模式必须作为**同一个 JSON 快照**写入：
-  /// SharedPreferences 的多次写入不是原子的，一旦进程在中间被杀，
-  /// 重启后就会出现「当前歌曲存在但队列丢了」的残缺状态，表现为
-  /// 无法在歌单内切歌（下一首永远是它自己），必须重新进歌单点播。
+  final _stateStore = PlaybackStateStore();
+
   Future<void> _persistQueueState() async {
-    final prefs = await SharedPreferences.getInstance();
     final song = currentSong;
-    final snapshot = jsonEncode({
-      'mode': playbackMode.name,
-      'currentSong': song?.toCache(),
-      'queue': queue.map((s) => s.toCache()).toList(),
-      if (_queueOrigin != null) 'origin': _queueOrigin!.toJson(),
-    });
-    // 先写快照（单次原子写入），再更新进度。
-    await prefs.setString(_stateKey, snapshot);
-    // 进度单独保存：高频更新时无需重写整个队列。
-    // 恢复音源尚未加载时不能用播放器的 0 位置覆盖磁盘里待恢复的进度。
+    final savedToFile = await _stateStore.writeQueue(
+      mode: playbackMode,
+      song: song,
+      queue: queue,
+      origin: _queueOrigin,
+      navigation: {'fm': _isPersonalFmActive},
+    );
+    if (!savedToFile) return;
+
+    // 快照写完后再读取引擎进度，未加载的恢复歌曲不能被 0 覆盖。
     final record = _buildPositionRecord();
     if (record != null) {
-      await prefs.setString(_currentPositionKey, record);
+      await _stateStore.writePosition(record);
     } else if (song == null && _audioHandler.loadedSong == null) {
-      // 确实没有任何歌曲时才清除记录；有当前歌曲但音源未加载时保持原值，
-      // 否则退到后台会把磁盘上待恢复的进度（如 120 秒）抹成 0。
-      await prefs.remove(_currentPositionKey);
+      await _stateStore.clearPosition();
     }
-    // 旧版本的分散字段不再写入：歌单动辄上千首，写多份副本会显著拖慢
-    // 主线程外的序列化，也更容易在写入中途被杀导致状态残缺。
+    await _stateStore.finishQueueMigration();
   }
 
   /// 启动定时保存播放进度（每 5 秒）。
@@ -3745,10 +3940,7 @@ class PlayerController extends ChangeNotifier {
   /// 交错时会把这个位置错配到下一首歌上，重进软件就跳到错误位置。
   void _saveCurrentPosition() {
     final payload = _buildPositionRecord();
-    if (payload == null) return;
-    SharedPreferences.getInstance().then((prefs) async {
-      await prefs.setString(_currentPositionKey, payload);
-    });
+    if (payload != null) unawaited(_stateStore.writePosition(payload));
   }
 
   /// 生成要落盘的进度记录；null 表示保持磁盘原值不改写。
@@ -3761,11 +3953,6 @@ class PlayerController extends ChangeNotifier {
       playerPosition: audioPlayer.position,
       pendingResume: _resumePosition,
     );
-  }
-
-  /// 读取磁盘上保存的播放进度，返回 null 表示没有可用进度。
-  Duration? _readSavedPosition(SharedPreferences prefs, String? songHash) {
-    return parseSavedPosition(prefs.get(_currentPositionKey), songHash);
   }
 
   /// 停止定时保存播放进度。
@@ -3795,77 +3982,27 @@ class PlayerController extends ChangeNotifier {
 
   /// 从本地存储恢复播放队列、当前歌曲和播放进度。
   Future<bool> restoreQueueState() async {
-    final requestSerial = _playRequestSerial;
-    final prefs = await SharedPreferences.getInstance();
-    if (requestSerial != _playRequestSerial) return false;
+    bool superseded() =>
+        _queueRebuildSerial != 0 ||
+        _playRequestSerial != 0 ||
+        _isLoadingPersonalFm;
+    if (superseded()) return false;
+    final snapshot = await _stateStore.readQueue();
+    var restoredQueue = snapshot.queue;
+    final restoredSong = snapshot.song;
+    final restoredOrigin = snapshot.origin;
 
-    String? modeName;
-    List<Song> restoredQueue = const [];
-    Song? restoredSong;
-    QueueOrigin? restoredOrigin;
+    // 快照和进度读完再一起应用，避免旧队列覆盖读取期间用户点选的新歌。
+    if (superseded()) return false;
+    final target = restoredSong != null && restoredSong.hash.isNotEmpty
+        ? restoredSong
+        : restoredQueue.firstOrNull ?? currentSong;
+    final savedPosition = await _stateStore.readPosition(target?.hash);
+    if (superseded()) return false;
 
-    // 优先读快照：队列/当前歌曲/模式是同一次写入，不会出现残缺组合。
-    final snapshotJson = prefs.getString(_stateKey);
-    if (snapshotJson != null && snapshotJson.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(snapshotJson);
-        if (decoded is Map<String, dynamic>) {
-          modeName = asString(decoded['mode']);
-          restoredQueue = asList(decoded['queue'])
-              .whereType<Map<String, dynamic>>()
-              .map(Song.fromCache)
-              .where((s) => s.hash.isNotEmpty)
-              .toList();
-          restoredOrigin = QueueOrigin.fromJson(decoded['origin']);
-          final songJson = decoded['currentSong'];
-          if (songJson is Map<String, dynamic>) {
-            restoredSong = Song.fromCache(songJson);
-          }
-        }
-      } catch (_) {}
-    }
+    playbackMode = snapshot.mode ?? playbackMode;
 
-    // 兼容旧版本的分散字段（升级后首次启动）。
-    if (modeName == null) {
-      modeName = prefs.getString(_playbackModeKey);
-    }
-    if (restoredQueue.isEmpty) {
-      final queueJson = prefs.getString(_queueKey);
-      if (queueJson != null && queueJson.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(queueJson);
-          if (decoded is List) {
-            restoredQueue = decoded
-                .whereType<Map<String, dynamic>>()
-                .map(Song.fromCache)
-                .where((s) => s.hash.isNotEmpty)
-                .toList();
-          }
-        } catch (_) {}
-      }
-    }
-    if (restoredSong == null) {
-      final songJson = prefs.getString(_currentSongKey);
-      if (songJson != null && songJson.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(songJson);
-          if (decoded is Map<String, dynamic>) {
-            restoredSong = Song.fromCache(decoded);
-          }
-        } catch (_) {}
-      }
-    }
-
-    // 恢复播放模式
-    if (modeName != null) {
-      for (final mode in PlaybackMode.values) {
-        if (mode.name == modeName) {
-          playbackMode = mode;
-          break;
-        }
-      }
-    }
-
+    _isPersonalFmActive = snapshot.navigation['fm'] == true;
     // 恢复当前歌曲：队列里找不到时补进去，否则 currentIndex 为 -1，
     // 「下一首」会一直返回同一首，看起来就是无法切歌。
     if (restoredSong != null && restoredSong.hash.isNotEmpty) {
@@ -3883,9 +4020,6 @@ class PlayerController extends ChangeNotifier {
       currentSong = restoredQueue.first;
     }
 
-    // 恢复播放进度：只接受与当前歌曲 hash 匹配的记录。
-    // 旧版本只存毫秒值（int），升级后仍兼容读取。
-    final savedPosition = _readSavedPosition(prefs, currentSong?.hash);
     if (savedPosition != null && savedPosition > Duration.zero) {
       position = savedPosition;
       positionNotifier.value = position;
@@ -3898,6 +4032,8 @@ class PlayerController extends ChangeNotifier {
 
     _queueOrigin = restoredOrigin;
     notifyListeners();
+    if (snapshot.fromFile) await _stateStore.finishQueueMigration();
+    if (superseded()) return false;
 
     // 队列残缺（只剩一首或为空）时按来源补全，保证能继续切歌。
     // 放在 notifyListeners 之后：界面先用已恢复内容渲染，补全后台完成。
@@ -3994,6 +4130,7 @@ class PlayerController extends ChangeNotifier {
     try {
       String url;
       Duration? trialDuration;
+      String actualLabel = '';
       final local = await downloadController?.localPathFor(song, audioQuality);
       if (requestSerial != _playRequestSerial) return;
       if (local != null) {
@@ -4009,6 +4146,10 @@ class PlayerController extends ChangeNotifier {
         }
         url = playUrl.url;
         trialDuration = playUrl.trialDuration;
+        actualLabel = playUrl.actualQualityLabel;
+        if (actualLabel.isEmpty) {
+          actualLabel = playUrl.actualFormat?.toUpperCase() ?? '';
+        }
       }
 
       // 恢复音源与用户主动点歌共用同一串行队列。覆盖安装后，
@@ -4016,13 +4157,17 @@ class PlayerController extends ChangeNotifier {
       // 不得再覆盖用户新选择的音源或播放状态。
       await _serializeSourceChange(() async {
         if (requestSerial != _playRequestSerial) return;
-        await _audioHandler.loadSong(
+        await _loadSongIntoHandler(
           song: song,
           url: url,
           queueSongs: queue,
           queueIndex: currentIndex,
         );
         if (requestSerial != _playRequestSerial) return;
+        currentActualQualityLabel = actualLabel;
+        if (local != null || song.source == SongSource.local) {
+          qualityAdjustmentNote = null;
+        }
         _netEaseTrialDuration = trialDuration;
 
         // 跳转到保存的进度

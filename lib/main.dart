@@ -16,6 +16,7 @@ import 'controllers/local_music_controller.dart';
 import 'controllers/theme_controller.dart';
 import 'core/api_client.dart';
 import 'services/cache_service.dart';
+import 'services/widget_sync_service.dart';
 import 'services/deep_link_service.dart';
 import 'services/device_info_service.dart';
 import 'services/log_service.dart';
@@ -92,6 +93,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   late final PlayerController _player;
   late final ThemeController _theme;
   late final LocalMusicController _localMusic;
+  late final WidgetSyncService _widgetSync;
   (Song, Duration?, bool)? _lastNetEaseFeedback;
   PlaybackFeedback? _lastPlaybackFeedback;
   bool _wasBackgrounded = false;
@@ -118,6 +120,14 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     _downloads.initialize();
     _restorePlaybackState();
     DeepLinkService.initialize(player: _player, api: _api);
+    _widgetSync = WidgetSyncService(
+      player: _player,
+      auth: _auth,
+      canFavorite: FavoriteAction.canToggle,
+    );
+    if (Platform.isAndroid) {
+      _widgetSync.start();
+    }
   }
 
   /// 系统媒体通知复用应用内的收藏状态和桌面歌词设置。
@@ -135,6 +145,7 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
           : null,
     );
     _auth.addListener(_refreshSystemMediaControls);
+    _auth.addListener(_syncAccount);
     _player.addListener(_refreshSystemMediaControls);
   }
 
@@ -335,6 +346,8 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _widgetSync.dispose();
+    _auth.removeListener(_syncAccount);
     _auth.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_refreshSystemMediaControls);
     _player.removeListener(_showPlaybackFeedback);
@@ -350,12 +363,26 @@ class _LceMusicAppState extends State<LceMusicApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  int _sessionGeneration = 0;
+  void _syncAccount() {
+    if (_sessionGeneration == _client.sessionGeneration) return;
+    _sessionGeneration = _client.sessionGeneration;
+    _player.invalidateAccountRequests();
+  }
+
+  Future<void> _refreshAudioAccess() async {
+    if (await _localMusic.refreshPermission() && mounted) {
+      await _downloads.rescanDownloads();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.resumed:
         _player.setAppForeground(true);
+        unawaited(_refreshAudioAccess());
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
           unawaited(widget.audioHandler.showStartupNotification());

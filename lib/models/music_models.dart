@@ -469,6 +469,7 @@ class Song {
     this.artists = const [],
     this.isCloudDrive = false,
     this.source = SongSource.kugou,
+    this.needsVip = false,
   });
 
   final String id;
@@ -479,6 +480,13 @@ class Song {
   final String? albumAudioId;
   final String? albumName;
   final String? coverUrl;
+
+  /// 该曲是否需要账号权益（VIP/付费）才能获取完整音频。
+  ///
+  /// 目前仅网易云源填充（网易 fee：1=VIP 曲，4=付费专辑，8=免费无版权
+  /// 视为不可用而非 VIP）：UI 在列表条目上显示「VIP」角标，下载/播放
+  /// 前即可预判。酷狗源的费用语义不同，保持 false。
+  final bool needsVip;
   final Duration? duration;
 
   /// 发行日期（精确到日）。
@@ -972,33 +980,31 @@ class Song {
       artists: artists,
       isCloudDrive: isCloudDrive,
       source: source,
+      needsVip: needsVip,
     );
   }
 
   Map<String, dynamic> toCache() => {
-        'id': id,
-        'title': title,
-        'artist': artist,
-        'hash': hash,
-        'albumId': albumId,
-        'albumAudioId': albumAudioId,
-        'albumName': albumName,
-        'coverUrl': coverUrl,
-        'durationMs': duration?.inMilliseconds,
-        // 发行日期必须持久化：否则重启后从缓存恢复的歌曲会显示「未知」
-        'releaseDate': releaseDate?.toIso8601String(),
-        'artists': artists
-            .map((a) => {
-                  'id': a.id,
-                  'name': a.name,
-                  'avatarUrl': a.avatarUrl,
-                })
-            .toList(),
-        if (isCloudDrive) 'isCloudDrive': true,
-        // 音源必须持久化：否则重启后网易云/本地歌曲会被当成酷狗歌曲，
-        // 恢复队列后点「下一首」拿不到播放地址，表现为无法切歌。
-        'source': source.name,
-      };
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'hash': hash,
+    'albumId': albumId,
+    'albumAudioId': albumAudioId,
+    'albumName': albumName,
+    'coverUrl': coverUrl,
+    'durationMs': duration?.inMilliseconds,
+    // 发行日期必须持久化：否则重启后从缓存恢复的歌曲会显示「未知」
+    'releaseDate': releaseDate?.toIso8601String(),
+    'artists': artists
+        .map((a) => {'id': a.id, 'name': a.name, 'avatarUrl': a.avatarUrl})
+        .toList(),
+    if (isCloudDrive) 'isCloudDrive': true,
+    // 音源必须持久化：否则重启后网易云/本地歌曲会被当成酷狗歌曲，
+    // 恢复队列后点「下一首」拿不到播放地址，表现为无法切歌。
+    'source': source.name,
+    if (needsVip) 'needsVip': true,
+  };
 
   factory Song.fromCache(Map<String, dynamic> json) {
     final cachedSource = asString(json['source']);
@@ -1027,6 +1033,7 @@ class Song {
         (value) => value.name == cachedSource,
         orElse: () => SongSource.kugou,
       ),
+      needsVip: json['needsVip'] == true,
     );
   }
 }
@@ -1538,7 +1545,13 @@ class AlbumShopItem {
 }
 
 class PlayUrl {
-  const PlayUrl({required this.url, required this.hash, this.trialDuration});
+  const PlayUrl({
+    required this.url,
+    required this.hash,
+    this.trialDuration,
+    this.actualBr,
+    this.actualFormat,
+  });
 
   final String url;
   final String hash;
@@ -1546,11 +1559,94 @@ class PlayUrl {
   /// null 表示整曲，零表示可试听但上游未提供有效时长。
   final Duration? trialDuration;
 
+  /// 服务端实际返回的码率（如 128 / 320 / 999+）。
+  /// 为 null 表示接口未提供或未解析；服务端可能把请求的无损降级为 320K/128K，
+  /// UI 需以实际值展示，避免「假无损」。
+  final int? actualBr;
+
+  /// 服务端实际返回的格式（如 "mp3" / "flac"）。
+  final String? actualFormat;
+
+  /// 根据实际码率推断人类可读的音质档位。
+  String get actualQualityLabel =>
+      qualityLabelFor(br: actualBr, format: null, requested: null);
+
+  /// 实际音质标签：优先用服务端回传码率，缺失时退化为容器格式判断。
+  String labelFor(AudioQuality requested) =>
+      qualityLabelFor(br: actualBr, format: actualFormat, requested: requested);
+
+  /// 统一的实际档位推导（供控制器直接调用，免去临时构造对象）。
+  ///
+  /// - 有码率：按码率分档（网易云 `/song/url` 会返回 br）。
+  /// - 无码率、有格式：仅在**请求无损却拿到非无损容器**时才提示，
+  ///   否则返回空串——避免把「320K → MP3」这类无差别情况显示成降级。
+  static String qualityLabelFor({
+    int? br,
+    String? format,
+    AudioQuality? requested,
+  }) {
+    int? normalizedBr = br;
+    // 网易云 /song/url 返回的 br 单位是 bps（128000 / 320000 / 999000），
+    // 归一到 Kbps 后再分档，避免 128000 被误判为 FLAC。
+    if (normalizedBr != null && normalizedBr >= 10000) {
+      normalizedBr = normalizedBr ~/ 1000;
+    }
+    if (normalizedBr != null) {
+      final label = normalizedBr >= 900
+          ? 'FLAC'
+          : (normalizedBr >= 300 ? '320K' : '${normalizedBr}K');
+      // 只在「实际低于请求」时提示；相等或更好都不该占据副标题。
+      if (requested != null &&
+          _qualityRank(label) >= _qualityRank(requested.badge)) {
+        return '';
+      }
+      return label;
+    }
+    final fmt = format?.toLowerCase();
+    if (fmt == null || fmt.isEmpty) return '';
+    // 无码率时只能判断容器格式，仅「请求无损却拿到非无损容器」才有信息量。
+    if (requested != AudioQuality.lossless) return '';
+    return fmt == 'flac' ? '' : fmt.toUpperCase();
+  }
+
+  /// 档位排序：无损 > 320K > 其它。
+  static int _qualityRank(String label) {
+    final upper = label.toUpperCase();
+    if (upper == 'FLAC') return 3;
+    if (upper == '320K') return 2;
+    return 1;
+  }
+
+  /// 从播放直链后缀推断容器格式。
+  ///
+  /// 酷狗 `/song/url` 的响应只有 url/hash/priv_status，没有格式字段，
+  /// 只能靠直链后缀判断，用于识别「请求无损却被降级成 mp3」的情况。
+  static String? formatFromUrl(String url) {
+    if (url.isEmpty) return null;
+    final path = Uri.tryParse(url)?.path ?? url;
+    final dot = path.lastIndexOf('.');
+    if (dot < 0 || dot == path.length - 1) return null;
+    final ext = path.substring(dot + 1).toLowerCase();
+    return switch (ext) {
+      'flac' => 'flac',
+      'mp3' => 'mp3',
+      'm4a' || 'mp4' => 'm4a',
+      'wav' => 'wav',
+      'ape' => 'ape',
+      _ => null,
+    };
+  }
+
   factory PlayUrl.fromJson(Map<String, dynamic> json) {
     final urls = asList(json['url']).whereType<String>().toList();
+    final url = urls.isNotEmpty ? urls.first : '';
     return PlayUrl(
-      url: urls.isNotEmpty ? urls.first : '',
+      url: url,
       hash: asString(json['hash']) ?? '',
+      actualBr: asInt(json['br'] ?? json['bitrate']),
+      actualFormat:
+          asString(json['ext'] ?? json['format'] ?? json['type']) ??
+          formatFromUrl(url),
     );
   }
 }
@@ -2391,6 +2487,7 @@ class NetEaseSong {
     required this.album,
     required this.duration,
     this.publishTime,
+    this.fee,
   });
 
   final int id;
@@ -2398,6 +2495,13 @@ class NetEaseSong {
   final List<NetEaseArtist> artists;
   final NetEaseAlbum album;
   final Duration duration;
+
+  /// 网易云收费类型：0=免费，1=VIP，4=需购买专辑，8=免费但无版权。
+  final int? fee;
+
+  /// 是否需要账号权益才有完整音频（fee 为 1/4 时）。fee=8 是无版权，
+  /// 表现是解析不到完整 URL（neteaseSongUrl 返回 null），不用 VIP 标。
+  bool get needsVip => fee == 1 || fee == 4;
 
   /// 发行时间（毫秒时间戳）。
   ///
@@ -2423,6 +2527,7 @@ class NetEaseSong {
           .where((a) => a.name.isNotEmpty)
           .toList(),
       source: SongSource.netease,
+      needsVip: needsVip,
     );
   }
 
@@ -2438,6 +2543,8 @@ class NetEaseSong {
       album: NetEaseAlbum.fromJson(asMap(json['al'])),
       duration: durationFromMilliseconds(json['dt']) ?? Duration.zero,
       publishTime: asInt(json['publishTime']),
+      // 详情接口的 fee 在歌曲层；部分代理也放到 privilege.fee，两处都认。
+      fee: asInt(json['fee']) ?? asInt(asMap(json['privilege'])['fee']),
     );
   }
 }

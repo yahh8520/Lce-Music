@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lce_music/controllers/auth_controller.dart';
 import 'package:lce_music/controllers/download_controller.dart';
@@ -11,6 +12,8 @@ import 'package:lce_music/services/search_ui_settings.dart';
 import 'package:lce_music/ui/pages/playlist_detail_page.dart';
 import 'package:lce_music/ui/pages/search_page.dart';
 import 'package:lce_music/ui/widgets/song_selection_bar.dart';
+import 'package:lce_music/ui/widgets/song_action_sheets.dart';
+import 'package:lce_music/ui/widgets/toast.dart';
 import 'package:lce_music/ui/widgets/queue_playlist_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -68,9 +71,9 @@ class _Api extends Fake implements MusicApi {
       AlbumDetail(id: id, name: '测试专辑');
 
   @override
-  Future<List<PlaylistSummary>> userPlaylists({
-    int page = 1,
-    int pageSize = 30,
+  Future<List<PlaylistSummary>> userPlaylistsAll({
+    int pageSize = 100,
+    int maxPages = 10,
   }) async => [_playlist, ...extra];
 
   @override
@@ -82,6 +85,7 @@ class _Api extends Fake implements MusicApi {
 
 class _Downloads extends ChangeNotifier implements DownloadController {
   final batches = <(List<Song>, AudioQuality)>[];
+  BatchDownloadResult? result;
 
   @override
   bool isDownloaded(Song song) => false;
@@ -92,7 +96,8 @@ class _Downloads extends ChangeNotifier implements DownloadController {
     AudioQuality quality,
   ) async {
     batches.add((List.of(songs), quality));
-    return BatchDownloadResult(enqueued: songs.length, skipped: 0, failed: 0);
+    return result ??
+        BatchDownloadResult(enqueued: songs.length, skipped: 0, failed: 0);
   }
 
   @override
@@ -110,7 +115,10 @@ class _Player extends ChangeNotifier implements PlayerController {
   Song? get currentSong => null;
 
   @override
-  AudioQuality get audioQuality => AudioQuality.lossless;
+  AudioQuality get audioQuality => AudioQuality.standard;
+
+  @override
+  AudioQuality get downloadQuality => AudioQuality.lossless;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -122,6 +130,12 @@ void main() {
   late _Player player;
 
   setUp(() {
+    // 组件测试使用内存缓存，避免平台目录查询挂起歌单刷新。
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => null,
+        );
     SharedPreferences.setMockInitialValues({});
     SearchUiSettings.instance.showHotSearch.value = false;
     ThemeController();
@@ -137,6 +151,36 @@ void main() {
     player.downloadController.dispose();
     player.dispose();
     SearchUiSettings.instance.showHotSearch.value = true;
+  });
+
+  testWidgets('批量下载全失败或部分取消时不报全成功，保留选择并按下载音质入队', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: Toast.navigatorKey, home: const Scaffold()),
+    );
+    for (final result in [
+      const BatchDownloadResult(enqueued: 0, skipped: 0, failed: 2),
+      const BatchDownloadResult(
+        enqueued: 1,
+        skipped: 0,
+        failed: 0,
+        cancelled: 1,
+      ),
+    ]) {
+      player.downloadController.result = result;
+      expect(
+        await queueSongDownloadsWithFeedback(player: player, songs: _songs),
+        isFalse,
+      );
+      await tester.pumpAndSettle();
+      expect(player.downloadController.batches.last.$2, AudioQuality.lossless);
+      expect(find.textContaining('已加入下载队列 0 首'), findsNothing);
+      expect(
+        find.textContaining(result.failed > 0 ? '入队失败 2 首' : '已取消 1 首'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
   });
 
   Future<void> showQueueSheet(

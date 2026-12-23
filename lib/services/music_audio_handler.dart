@@ -8,7 +8,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'local_playback_path.dart';
 import '../models/music_models.dart';
+
+class SourceSwapTimeoutException implements Exception {
+  const SourceSwapTimeoutException();
+
+  @override
+  String toString() => '音源加载超时';
+}
 
 typedef _NotificationControlState = ({
   String? favoriteId,
@@ -18,13 +26,15 @@ typedef _NotificationControlState = ({
 
 class MusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
-  MusicAudioHandler({AudioPlayer? player})
-    : audioPlayer =
-          player ??
-          AudioPlayer(
-            handleInterruptions: false,
-            handleAudioSessionActivation: !_isAndroid,
-          ) {
+  MusicAudioHandler({
+    AudioPlayer? player,
+    this.sourceLoadTimeout = defaultSourceLoadTimeout,
+  }) : audioPlayer =
+           player ??
+           AudioPlayer(
+             handleInterruptions: false,
+             handleAudioSessionActivation: !_isAndroid,
+           ) {
     // 注意：不能使用 .map(...).pipe(playbackState)。pipe 内部是常驻
     // addStream，期间任何外部 playbackState.add()（如 refreshMediaControls）
     // 都会抛 "Bad state: You cannot add items while items are being added
@@ -266,6 +276,31 @@ class MusicAudioHandler extends BaseAudioHandler
     return null;
   }
 
+  static const Duration defaultSourceLoadTimeout = Duration(seconds: 10);
+
+  /// 网络音源切换的兜底超时。
+  ///
+  /// `setUrl` 默认 `preload: true`，需要等播放器进入 ready；慢速网络下首次
+  /// 缓冲超过 10s 很常见。卡死只发生在原生加载阶段，不能用本地文件的短超时
+  /// 误杀仍在正常缓冲的网络流，因此单独给 30s。
+  static const Duration defaultNetworkSourceLoadTimeout = Duration(seconds: 30);
+
+  /// 单次音源切换实际使用的超时，测试可注入更短的值。
+  final Duration sourceLoadTimeout;
+
+  /// 按音源类型取本次生效的超时。
+  ///
+  /// 测试注入的非默认值原样生效（覆盖本地与网络两种路径）；生产环境下网络
+  /// 音源用 [defaultNetworkSourceLoadTimeout]，本地音源用 [sourceLoadTimeout]。
+  Duration _loadTimeoutFor(String url) {
+    if (sourceLoadTimeout != defaultSourceLoadTimeout) return sourceLoadTimeout;
+    final isNetwork = url.startsWith('http://') || url.startsWith('https://');
+    return isNetwork ? defaultNetworkSourceLoadTimeout : sourceLoadTimeout;
+  }
+
+  /// 超时后重建原生播放器自身的兜底超时，避免「恢复动作也卡住」。
+  static const Duration _platformResetTimeout = Duration(seconds: 5);
+
   Future<void> loadSong({
     required Song song,
     required String url,
@@ -283,17 +318,110 @@ class MusicAudioHandler extends BaseAudioHandler
     mediaItem.add(currentItem);
     refreshMediaControls();
     unawaited(_syncStartupNotification());
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      await audioPlayer.setUrl(url);
-    } else {
-      await audioPlayer.setAudioSource(AudioSource.file(url));
-    }
+    await _swapAudioSource(url);
     // 音源真正切换成功后才更新「已加载歌曲」：在此之前 audioPlayer.position
     // 仍属于上一首，用它写进度会把旧位置错配到新歌上。
     _sourceSong = song;
     if (_startupNotificationEnabled) {
       playbackState.add(_playbackStateForEvent(audioPlayer.playbackEvent));
       unawaited(_syncStartupNotification());
+    }
+  }
+
+  Future<void> _swapAudioSource(String url) async {
+    await _pauseBeforeSourceSwap();
+    final playableUrl = await LocalPlaybackPath.resolve(url);
+    if (playableUrl != url) {
+      debugPrint(
+        '[Lce Music][playback] ascii alias for local file: $playableUrl',
+      );
+    }
+    // 本次切换的代数。`Future.timeout` 不会取消底层的 setUrl()：超时后旧
+    // load 仍可能继续操作原生 MediaPlayer，与随后的 stop()/retry 交错。
+    // 这里给每次切换编号，loadSong 只接受「代数仍最新」的那次结果，
+    // 迟到的旧请求即使返回也不再生效。
+    final generation = ++_swapGeneration;
+    final effectiveTimeout = _loadTimeoutFor(playableUrl);
+    try {
+      await _setSource(playableUrl).timeout(effectiveTimeout);
+    } on TimeoutException {
+      debugPrint(
+        '[Lce Music][playback] source swap timed out after '
+        '${effectiveTimeout.inSeconds}s, resetting native player',
+      );
+      throw SourceSwapTimeoutException();
+    }
+    if (generation != _swapGeneration) {
+      // 期间已有更新的切换开始（或已超时重置）：本次结果作废，不更新
+      // 「已加载歌曲」，否则会把旧音源的进度错配到新歌上。
+      debugPrint(
+        '[Lce Music][playback] source swap #$generation superseded by '
+        '$_swapGeneration, discarding result',
+      );
+      throw SourceSwapTimeoutException();
+    }
+  }
+
+  /// 音源切换代数：每次 [_swapAudioSource] 自增。
+  int _swapGeneration = 0;
+
+  /// 标记当前音源切换已作废（超时后调用），让迟到的旧 load 结果失效。
+  void _invalidatePendingSwap() {
+    _swapGeneration++;
+  }
+
+  Future<void> _setSource(String url) {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return audioPlayer.setUrl(url);
+    }
+    return audioPlayer.setAudioSource(AudioSource.file(url));
+  }
+
+  /// 替换音源前先收住上一首的播放。
+  ///
+  /// 仅 Windows 需要：其它平台的播放器实现自己会处理音源替换，额外暂停反而
+  /// 会让移动端出现音频焦点抖动。
+  Future<void> _pauseBeforeSourceSwap() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    if (!audioPlayer.playing) return;
+    try {
+      await audioPlayer.pause().timeout(_platformResetTimeout);
+    } catch (error) {
+      // 收不住也继续：真正的保障是 [_swapAudioSource] 的超时。
+      debugPrint('[Lce Music][playback] pre-swap pause failed: $error');
+    }
+  }
+
+  /// 丢弃卡死的原生播放器。
+  ///
+  /// `stop()` 会让 just_audio 停用原生平台（释放 `MediaPlayer`），下一次加载
+  /// 音源时重新创建，从而跳出 `Opening` 卡死状态。失败时保留
+  /// [loadedSong]，不谎报状态。
+  ///
+  /// 调用前先作废在途的切换：超时后旧 `setUrl()` 仍在跑，它随后完成时
+  /// 不应再被当作有效结果。
+  ///
+  /// [isStale] 由调用方提供：重置动作本身有超时上限，期间若已有新一轮切歌
+  /// 开始并成功，本次重置必须**放弃清空 `_sourceSong`** —— 否则会把新一轮
+  /// 的成功状态覆盖掉。重置开始前与完成后各判定一次。
+  ///
+  /// 返回是否成功重置。
+  Future<bool> resetAudioPlatform({bool Function()? isStale}) async {
+    _invalidatePendingSwap();
+    try {
+      await audioPlayer.stop().timeout(_platformResetTimeout);
+      if (isStale != null && isStale()) {
+        debugPrint(
+          '[Lce Music][playback] reset superseded by a newer request; '
+          'keeping loaded song',
+        );
+        return false;
+      }
+      _sourceSong = null;
+      return true;
+    } catch (error) {
+      debugPrint('[Lce Music][playback] reset native player failed: $error');
+      return false;
     }
   }
 

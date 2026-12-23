@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../widgets/liquid_glass_ui.dart';
 import '../design_tokens.dart';
 
 import '../../controllers/auth_controller.dart';
 import '../../controllers/player_controller.dart';
 import '../../controllers/theme_controller.dart';
+import '../../core/api_client.dart';
 import '../../models/music_models.dart';
 import '../../services/music_api.dart';
 import '../../services/search_history_service.dart';
@@ -32,8 +34,10 @@ class SearchPage extends StatefulWidget {
     super.key,
     required this.api,
     required this.auth,
+    this.initialKeyword = '',
     required this.player,
   });
+  final String initialKeyword;
 
   final MusicApi api;
   final AuthController auth;
@@ -65,6 +69,7 @@ class _SearchPageState extends State<SearchPage> {
   List<ArtistAlbum> _albums = const [];
   bool _loading = false;
   bool _searched = false;
+  String? _searchError;
   bool _selectionMode = false;
   bool _batchWorking = false;
   final Set<String> _selectedHashes = {};
@@ -106,11 +111,14 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
-    _focusNode.requestFocus();
+    if (widget.initialKeyword.isEmpty) _focusNode.requestFocus();
     _focusNode.addListener(_onFocusChanged);
     _searchUi.showHotSearch.addListener(_onShowHotSearchChanged);
     _loadHotKeywords();
     _loadSearchHistory();
+    if (widget.initialKeyword.isNotEmpty) {
+      _onKeywordTap(widget.initialKeyword);
+    }
     _controller.addListener(_onTextChanged);
   }
 
@@ -163,8 +171,8 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {});
     _debounce?.cancel();
     final text = _controller.text.trim();
-    if (text.isEmpty) {
-      // 清空输入：让进行中的搜索请求全部失效，避免返回后把结果又填回来
+    // 修改后再改回原词，也不能让旧请求回填结果或写入历史。光标移动不算修改。
+    if (text.isEmpty || (_searched && text != _lastSearchedKeyword)) {
       _searchSerial++;
       setState(() {
         _clearSelection();
@@ -175,20 +183,9 @@ class _SearchPageState extends State<SearchPage> {
         _searched = false;
         _loading = false;
         _lastSearchedKeyword = '';
+        _searchError = null;
       });
-      return;
-    }
-    // 输入变化后旧结果已经过期：清掉「已搜索」状态，界面回到联想词，
-    // 避免用户改了关键词却还盯着上一轮搜索结果。
-    // 这里只在关键词真的变了时处理：光标移动也会触发监听，不能据此清空结果。
-    if (_searched && text != _lastSearchedKeyword) {
-      setState(() {
-        _clearSelection();
-        _searched = false;
-        _loading = false;
-        _results = const [];
-        _albums = const [];
-      });
+      if (text.isEmpty) return;
     }
     _debounce = Timer(const Duration(milliseconds: 300), () {
       _fetchSuggestions(text);
@@ -228,6 +225,7 @@ class _SearchPageState extends State<SearchPage> {
     final platform = _platform;
     setState(() {
       _clearSelection();
+      _searchError = null;
       _loading = true;
       _suggestions = const [];
       _suggestLoading = false;
@@ -252,22 +250,35 @@ class _SearchPageState extends State<SearchPage> {
           _albums = const [];
         });
       }
-      // 搜索成功后记录历史
-      await _historyService.add(keywords);
-      if (!_isCurrentSearch(serial, keywords, type, platform)) return;
-      await _loadSearchHistory();
     } catch (error) {
-      if (_isCurrentSearch(serial, keywords, type, platform)) {
-        // 两个列表都要清：专辑搜索失败时残留旧的歌曲结果会误导用户
-        setState(() {
-          _results = const [];
-          _albums = const [];
-        });
-      }
+      if (!_isCurrentSearch(serial, keywords, type, platform)) return;
+      setState(() {
+        _results = const [];
+        _albums = const [];
+        _searchError = switch (error) {
+          http.ClientException() => '无法连接，请检查网络',
+          TimeoutException() => '请求超时，请检查网络后重试',
+          ApiException(statusCode: 401 || 403) => '搜索请求被拒绝',
+          // 只有本地超时和会话切换等提示没有 HTTP 状态码，不能显示服务端原文。
+          ApiException(statusCode: null, :final message) => message,
+          _ => '搜索服务暂时不可用',
+        };
+      });
+      return;
     } finally {
       if (mounted && serial == _searchSerial) {
         setState(() => _loading = false);
       }
+    }
+
+    // 历史写入独立于搜索结果，本机存储异常不能让已取得的列表消失。
+    try {
+      await _historyService.add(keywords);
+      if (_isCurrentSearch(serial, keywords, type, platform)) {
+        await _loadSearchHistory();
+      }
+    } catch (_) {
+      debugPrint('[Lce Music][search] 无法更新搜索历史');
     }
   }
 
@@ -800,9 +811,12 @@ class _SearchPageState extends State<SearchPage> {
         _searched && text.isNotEmpty && text == _lastSearchedKeyword;
 
     if (showResults) {
+      if (_searchError case final error?) {
+        return _SearchFeedback(title: error, onRetry: _onSubmit);
+      }
       if (_type == _SearchType.album) {
         return _albums.isEmpty
-            ? _EmptyResults(keyword: text)
+            ? _SearchFeedback(title: '没有找到「$text」相关专辑')
             : _AlbumResults(
                 albums: _albums,
                 onTap: _openAlbum,
@@ -810,7 +824,7 @@ class _SearchPageState extends State<SearchPage> {
               );
       }
       return _results.isEmpty
-          ? _EmptyResults(keyword: text)
+          ? _SearchFeedback(title: '没有找到「$text」相关歌曲')
           : _SearchResults(
               songs: _results,
               onPlay: _playSong,
@@ -1675,7 +1689,7 @@ class _SearchResults extends StatelessWidget {
           itemBuilder: (context, index) {
             final song = songs[index];
             final liked = isLiked(song);
-            // 其他平台歌曲（如网易云）仅支持播放，不支持收藏等操作
+            // 外部歌曲可插队、查看详情和下载，但不能写入酷狗歌单。
             final isExternal = song.source != SongSource.kugou;
             final hash = _searchSongHash(song);
             final selectable = !isExternal && hash.isNotEmpty;
@@ -1748,14 +1762,49 @@ class _SearchResults extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              MarqueeText(
-                                text: song.title,
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(
-                                      color: active ? activeColor : null,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14.5,
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: MarqueeText(
+                                      text: song.title,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(
+                                            color: active ? activeColor : null,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14.5,
+                                          ),
                                     ),
+                                  ),
+                                  if (song.needsVip) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: colorScheme.error.withValues(
+                                          alpha: .16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        'VIP',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: colorScheme.error,
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 10,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                               const SizedBox(height: 4),
                               Text(
@@ -1789,7 +1838,7 @@ class _SearchResults extends StatelessWidget {
                             ),
                             visualDensity: VisualDensity.compact,
                           ),
-                        if (!selectionMode && !isExternal)
+                        if (!selectionMode)
                           IconButton(
                             tooltip: '更多',
                             onPressed: () {
@@ -1806,20 +1855,22 @@ class _SearchResults extends StatelessWidget {
                                       song: song,
                                     ),
                                   ),
-                                  SongSheetAction(
-                                    icon: Icons.playlist_add_rounded,
-                                    title: '添加到歌单',
-                                    onTap: () => showAddToPlaylistSheet(
-                                      context: context,
-                                      auth: auth,
-                                      song: song,
+                                  if (!isExternal) ...[
+                                    SongSheetAction(
+                                      icon: Icons.playlist_add_rounded,
+                                      title: '添加到歌单',
+                                      onTap: () => showAddToPlaylistSheet(
+                                        context: context,
+                                        auth: auth,
+                                        song: song,
+                                      ),
                                     ),
-                                  ),
-                                  SongSheetAction(
-                                    icon: Icons.person_rounded,
-                                    title: '查看歌手',
-                                    onTap: () => onViewArtist(song),
-                                  ),
+                                    SongSheetAction(
+                                      icon: Icons.person_rounded,
+                                      title: '查看歌手',
+                                      onTap: () => onViewArtist(song),
+                                    ),
+                                  ],
                                   SongSheetAction(
                                     icon: Icons.info_outline_rounded,
                                     title: '详细信息',
@@ -1842,8 +1893,11 @@ class _SearchResults extends StatelessWidget {
                                               .isDownloaded(song)
                                           ? '已下载'
                                           : '下载',
-                                      onTap: () => player.downloadController!
-                                          .download(song, player.audioQuality),
+                                      onTap: () =>
+                                          player.downloadController!.download(
+                                            song,
+                                            player.downloadQuality,
+                                          ),
                                     ),
                                 ],
                               );
@@ -1890,38 +1944,51 @@ class _SearchResults extends StatelessWidget {
   }
 }
 
-class _EmptyResults extends StatelessWidget {
-  const _EmptyResults({required this.keyword});
+class _SearchFeedback extends StatelessWidget {
+  const _SearchFeedback({required this.title, this.onRetry});
 
-  final String keyword;
+  final String title;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 60, 28, 160),
+    final compact = MediaQuery.orientationOf(context) == Orientation.landscape;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(28, compact ? 12 : 60, 28, 100),
       child: Column(
         children: [
-          Icon(
-            Icons.search_off_rounded,
-            size: 48,
-            color: colorScheme.primary.withValues(alpha: .64),
-          ),
-          const SizedBox(height: 14),
+          if (!compact) ...[
+            Icon(
+              onRetry == null
+                  ? Icons.search_off_rounded
+                  : Icons.error_outline_rounded,
+              size: 48,
+              color: colorScheme.primary.withValues(alpha: .64),
+            ),
+            const SizedBox(height: 14),
+          ],
           Text(
-            '没有找到「$keyword」相关歌曲',
+            title,
             textAlign: TextAlign.center,
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
-          Text(
-            '换个关键词试试',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+          if (onRetry != null)
+            TextButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('重试'),
+            )
+          else
+            Text(
+              '换个关键词试试',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
         ],
       ),
     );
