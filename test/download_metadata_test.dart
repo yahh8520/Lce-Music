@@ -88,12 +88,42 @@ void main() {
       },
     );
 
+    test('$extension 从隔离基线生成独立成品，保留输入和已有歌词', () async {
+      final original = await File(
+        'test/fixtures/lyrics.$extension',
+      ).copy('${temporary.path}${Platform.pathSeparator}original.$extension');
+      final before = await original.readAsBytes();
+      final originalLrc = await File(
+        '${temporary.path}${Platform.pathSeparator}original.lrc',
+      ).writeAsString('外部歌词');
+      final output = File(
+        '${temporary.path}${Platform.pathSeparator}tagged.$extension',
+      );
+      final result = await DownloadMetadataWriter.write(
+        sourcePath: original.path,
+        filePath: output.path,
+        song: song,
+        lyricsText: lrc,
+        saveLyricsFile: true,
+      );
+      expect(result.tagsWritten, isTrue);
+      expect(await original.readAsBytes(), before);
+      expect(await originalLrc.readAsString(), '外部歌词');
+      expect(readMetadata(output).title, song.title);
+      expect(
+        await File(
+          '${temporary.path}${Platform.pathSeparator}tagged.lrc',
+        ).readAsString(),
+        lrc,
+      );
+    });
+
     test(
       '$extension round trips Unicode album, timed lyrics and front cover',
       () async {
         final audio = await File(
           'test/fixtures/lyrics.$extension',
-        ).copy('${temporary.path}/song.$extension');
+        ).copy('${temporary.path}${Platform.pathSeparator}song.$extension');
         final before = await audio.readAsBytes();
         final result = await DownloadMetadataWriter.write(
           filePath: audio.path,
@@ -129,7 +159,9 @@ void main() {
             );
           }
         } else {
-          final beforeFile = File('${temporary.path}/before.mp3');
+          final beforeFile = File(
+            '${temporary.path}${Platform.pathSeparator}before.mp3',
+          );
           await beforeFile.writeAsBytes(before);
           final beforeOffset = (await inspectAudioFile(beforeFile.path)).offset;
           final afterOffset = (await inspectAudioFile(audio.path)).offset;
@@ -147,7 +179,7 @@ void main() {
     () async {
       final audio = await File(
         'test/fixtures/lyrics.mp3',
-      ).copy('${temporary.path}/offline.mp3');
+      ).copy('${temporary.path}${Platform.pathSeparator}offline.mp3');
       await DownloadMetadataWriter.write(
         filePath: audio.path,
         song: song,
@@ -165,7 +197,12 @@ void main() {
       expect(tags.album, song.albumName);
       expect(tags.lyrics, lrc);
       expect(tags.pictures.single.bytes, cover);
-      expect(await File('${temporary.path}/offline.lrc').readAsString(), lrc);
+      expect(
+        await File(
+          '${temporary.path}${Platform.pathSeparator}offline.lrc',
+        ).readAsString(),
+        lrc,
+      );
     },
   );
 
@@ -174,7 +211,7 @@ void main() {
     () async {
       final audio = await File(
         'test/fixtures/lyrics.flac',
-      ).copy('${temporary.path}/song.flac');
+      ).copy('${temporary.path}${Platform.pathSeparator}song.flac');
       final original = readAllMetadata(audio, getImage: true) as VorbisMetadata;
       await DownloadMetadataWriter.write(
         filePath: audio.path,
@@ -201,7 +238,7 @@ void main() {
     () async {
       final audio = await File(
         'test/fixtures/lyrics.flac',
-      ).copy('${temporary.path}/mislabeled.mp3');
+      ).copy('${temporary.path}${Platform.pathSeparator}mislabeled.mp3');
       final before = await audio.readAsBytes();
       expect(
         await Id3TagWriter.injectMetadata(filePath: audio.path, song: song),
@@ -222,8 +259,29 @@ void main() {
     },
   );
 
+  test('跨越多个复制块的 MP3 仅移除旧标签，最后一个音频字节不丢失', () async {
+    final audio = File('${temporary.path}${Platform.pathSeparator}large.mp3');
+    final frames = Uint8List(512 * 1024 + 3);
+    for (var i = 0; i < frames.length; i++) {
+      frames[i] = i % 251;
+    }
+    frames.setAll(0, [0xff, 0xfb, 0x90, 0x64]);
+    await audio.writeAsBytes(frames);
+    await audio.writeAsBytes([
+      ...ascii.encode('TAG'),
+      ...Uint8List(125),
+    ], mode: FileMode.append);
+    expect(
+      await Id3TagWriter.injectMetadata(filePath: audio.path, song: song),
+      isTrue,
+    );
+    final offset = (await inspectAudioFile(audio.path)).offset;
+    final bytes = await audio.readAsBytes();
+    expect(Uint8List.sublistView(bytes, offset), frames);
+  });
+
   test('UTF-16 ID3 replaces a stale non-Unicode ID3v1 album trailer', () async {
-    final audio = File('${temporary.path}/song.mp3');
+    final audio = File('${temporary.path}${Platform.pathSeparator}song.mp3');
     final frames = [0xff, 0xfb, 0x90, 0x64, ...List<int>.filled(32, 0)];
     await audio.writeAsBytes([
       ...frames,
@@ -237,10 +295,27 @@ void main() {
     expect(readMetadata(audio).album, song.albumName);
   });
 
+  test('写入标签期间出现同名外部歌词时保留原文', () async {
+    final audio = await File(
+      'test/fixtures/lyrics.mp3',
+    ).copy('${temporary.path}${Platform.pathSeparator}late.mp3');
+    final personal = await File(
+      '${temporary.path}${Platform.pathSeparator}late.lrc',
+    ).writeAsString('自用歌词');
+    final result = await DownloadMetadataWriter.write(
+      filePath: audio.path,
+      song: song,
+      lyricsText: lrc,
+      saveLyricsFile: true,
+    );
+    expect(await personal.readAsString(), '自用歌词');
+    expect(result.sidecarWritten, isFalse);
+  });
+
   test(
     'unsupported codec stays intact and automatically gets a UTF-8 LRC',
     () async {
-      final audio = File('${temporary.path}/song.m4a');
+      final audio = File('${temporary.path}${Platform.pathSeparator}song.m4a');
       final original = utf8.encode('unsupported audio bytes');
       await audio.writeAsBytes(original);
       final result = await DownloadMetadataWriter.write(
@@ -252,14 +327,21 @@ void main() {
       expect(result.lyricsEmbedded, isFalse);
       expect(result.sidecarWritten, isTrue);
       expect(await audio.readAsBytes(), original);
-      expect(await File('${temporary.path}/song.lrc').readAsString(), lrc);
+      expect(
+        await File(
+          '${temporary.path}${Platform.pathSeparator}song.lrc',
+        ).readAsString(),
+        lrc,
+      );
     },
   );
 
   test(
     'malformed FLAC is left unchanged while embedding failure saves LRC',
     () async {
-      final audio = File('${temporary.path}/broken.flac');
+      final audio = File(
+        '${temporary.path}${Platform.pathSeparator}broken.flac',
+      );
       final original = [...ascii.encode('fLaC'), 0x80, 0, 0, 34, 1, 2];
       await audio.writeAsBytes(original);
       final result = await DownloadMetadataWriter.write(
@@ -270,14 +352,19 @@ void main() {
       expect(result.tagsWritten, isFalse);
       expect(result.sidecarWritten, isTrue);
       expect(await audio.readAsBytes(), original);
-      expect(await File('${temporary.path}/broken.lrc').readAsString(), lrc);
+      expect(
+        await File(
+          '${temporary.path}${Platform.pathSeparator}broken.lrc',
+        ).readAsString(),
+        lrc,
+      );
     },
   );
 
   test('LRC preference keeps a sidecar even when embedding succeeds', () async {
     final audio = await File(
       'test/fixtures/lyrics.mp3',
-    ).copy('${temporary.path}/song.mp3');
+    ).copy('${temporary.path}${Platform.pathSeparator}song.mp3');
     final result = await DownloadMetadataWriter.write(
       filePath: audio.path,
       song: song,
@@ -286,7 +373,12 @@ void main() {
     );
     expect(result.lyricsEmbedded, isTrue);
     expect(result.sidecarWritten, isTrue);
-    expect(await File('${temporary.path}/song.lrc').readAsString(), lrc);
+    expect(
+      await File(
+        '${temporary.path}${Platform.pathSeparator}song.lrc',
+      ).readAsString(),
+      lrc,
+    );
   });
 
   test('lyric export retains long-track timestamps and translation lines', () {
