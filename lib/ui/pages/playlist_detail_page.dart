@@ -64,6 +64,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final _songs = <Song>[];
+  // 已确认删除的歌单曲目，不能被本次进页时发出的旧请求重新加入。
+  final _removedSongIds = <String>{};
   final _cache = CacheService();
 
   PlaylistSummary? _info;
@@ -247,6 +249,10 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
 
   Future<void>? _initialLoadFuture;
   Future<void>? _allSongsFuture;
+  List<Song> _retainedSongs(List<Song> songs) => _removedSongIds.isEmpty
+      ? songs
+      : songs.where((song) => !_removedSongIds.contains(song.id)).toList();
+
   Future<List<Song>>? _entrySongsRefreshFuture;
 
   String get _fullSongsCacheKey => _isAlbum
@@ -312,7 +318,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               .where((song) => song.hash.isNotEmpty),
         );
       } else {
-        allSongs = await _refreshSongsOnEntry();
+        allSongs = _retainedSongs(await _refreshSongsOnEntry());
         // 写入完整歌单缓存，后续播放可直接复用
         await _cache.write(_fullSongsCacheKey, {
           'songs': allSongs.map((s) => s.toCache()).toList(),
@@ -324,7 +330,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         // 增量追加：保留已有歌曲，仅追加尚未加载的歌曲，
         // 避免先清空再重建列表导致滚动位置被强制重置。
         final existingHashes = _songs.map((s) => s.hash).toSet();
-        for (final song in allSongs) {
+        for (final song in _retainedSongs(allSongs)) {
           if (song.hash.isNotEmpty && !existingHashes.contains(song.hash)) {
             _songs.add(song);
             existingHashes.add(song.hash);
@@ -481,14 +487,14 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     }
   }
 
-  static Future<void> _syncPlayingQueueAfterEntryRefresh(
+  Future<void> _syncPlayingQueueAfterEntryRefresh(
     PlayerController player,
     List<Song> startedQueue,
     _SongSortMode sortMode,
     Future<List<Song>> entryRefresh,
   ) async {
     try {
-      final refreshedSongs = await entryRefresh;
+      final refreshedSongs = _retainedSongs(await entryRefresh);
       // 切换到曲目恰好相同的其他歌单后，也要保留新队列。
       if (refreshedSongs.isEmpty || !identical(player.queue, startedQueue)) {
         return;
@@ -631,7 +637,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         if (!mounted) return;
 
         final info = results[0] as PlaylistSummary;
-        final songs = results[1] as List<Song>;
+        final songs = _retainedSongs(results[1] as List<Song>);
         setState(() {
           _info = info;
           // 增量替换：仅当网络数据与当前列表不同时才更新，
@@ -733,9 +739,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         final existingHashes = _songs
             .map((song) => song.hash.toLowerCase())
             .toSet();
-        final songs = songPage.songs.where(
-          (song) => existingHashes.add(song.hash.toLowerCase()),
-        );
+        final songs = _retainedSongs(
+          songPage.songs,
+        ).where((song) => existingHashes.add(song.hash.toLowerCase()));
         _songs.addAll(songs);
         _nextPage++;
         _hasMore =
@@ -841,16 +847,22 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     final confirmed = await _confirm(title: title, message: message);
     if (confirmed != true) return;
 
-    await _runMutation(() => widget.auth.deleteOrUncollectPlaylist(target));
-    if (mounted) {
+    final removed = await _runMutation(
+      () => widget.auth.deleteOrUncollectPlaylist(target),
+    );
+    if (removed && mounted && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.of(context).pop();
     }
   }
 
   Future<void> _removeSong(Song song) async {
     final downloads = widget.player.downloadController;
+    final entry = downloads?.entryFor(song);
     final choice = await _confirmSongRemoval(
-      isDownloaded: downloads?.isDownloaded(song) == true,
+      isDownloaded:
+          song.source != SongSource.local &&
+          downloads?.isDownloaded(song) == true,
+      keepFile: entry?.ownership == null,
     );
     if (choice == null) return;
 
@@ -861,13 +873,16 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     if (!removed) return;
 
     if (mounted) {
-      setState(() => _songs.removeWhere((item) => item.id == song.id));
+      setState(() {
+        _removedSongIds.add(song.id);
+        _songs.removeWhere((item) => item.id == song.id);
+      });
     }
 
     if (choice == _SongRemovalChoice.playlistAndDownload) {
       try {
-        await downloads!.deleteDownload(song);
-        Toast.success('已从歌单删除，并删除本地文件');
+        final deleted = await downloads!.deleteDownload(song, expected: entry);
+        Toast.success(deleted ? '已从歌单删除，并删除本地文件' : '已从歌单删除，保留本地文件');
       } catch (error) {
         Toast.error('已从歌单删除，但本地文件删除失败：$error');
       }
@@ -878,6 +893,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
 
   Future<_SongRemovalChoice?> _confirmSongRemoval({
     required bool isDownloaded,
+    required bool keepFile,
   }) {
     if (!isDownloaded) {
       return _confirm(title: '删除歌曲', message: '从当前歌单删除这首歌？').then(
@@ -892,7 +908,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         final colorScheme = Theme.of(dialogContext).colorScheme;
         return AlertDialog(
           title: const Text('删除歌曲'),
-          content: const Text('这首歌已下载到本地，是否同时删除本地文件？'),
+          content: Text(
+            keepFile ? '是否同时移除下载记录？音频和歌词会保留。' : '这首歌已下载到本地，是否同时删除本地文件？',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
@@ -912,7 +930,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               onPressed: () => Navigator.of(
                 dialogContext,
               ).pop(_SongRemovalChoice.playlistAndDownload),
-              child: const Text('同时删除'),
+              child: Text(keepFile ? '同时移除记录' : '同时删除'),
             ),
           ],
         );
@@ -1169,8 +1187,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     setState(() => _isMutating = true);
     try {
       await action();
-      if (widget.auth.errorMessage != null) {
-        throw Exception(widget.auth.errorMessage);
+      if (widget.auth.errorMessage case final message?) {
+        Toast.error(message);
+        return false;
       }
       if (showSuccessToast) {
         Toast.success('操作完成');
@@ -2303,7 +2322,7 @@ class _SongRow extends StatelessWidget {
                                     ? '已下载'
                                     : '下载',
                                 onTap: () => player.downloadController!
-                                    .download(song, player.audioQuality),
+                                    .download(song, player.downloadQuality),
                               ),
                           ],
                         );
